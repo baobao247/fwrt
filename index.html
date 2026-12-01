@@ -1,164 +1,250 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fwrt — Trình vẽ lưu đồ chuyên nghiệp</title>
-<link rel="stylesheet" href="css/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    (function () {
+      try {
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var bari = localStorage.getItem('bari_theme');
+        var fw = localStorage.getItem('fwrt-dark');
+        var isDark = bari ? bari === 'dark' : (fw ? fw === '1' : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+        var mode = isDark ? 'dark' : 'light';
+        if (meta) meta.content = mode;
+        document.documentElement.dataset.theme = mode;
+      } catch (_) {}
+    })();
+  </script>
+  <title>Fwrt v10 — Studio Vẽ Lưu Đồ Chuyên Nghiệp</title>
+  <meta name="description" content="Fwrt v10: Trình vẽ lưu đồ SVG 120fps, 42 hình khối, 4 kiểu định tuyến tránh vật cản, nhịp cầu giao cắt, Mermaid 2 chiều, McCabe, xuất SVG/PNG sắc nét hoàn toàn offline.">
+  <meta name="theme-color" content="#eef1f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f46e5'/%3E%3Ctext x='32' y='42' font-family='sans-serif' font-weight='800' font-size='28' text-anchor='middle' fill='%23ffffff'%3EFw%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+
+  <script defer src="js/state-store.js"></script>
+  <script defer src="js/shapes-registry.js"></script>
+  <script defer src="js/canvas-engine.js"></script>
+  <script defer src="js/interaction.js"></script>
+  <script defer src="js/inspector-palette.js"></script>
+  <script defer src="js/io-export.js"></script>
+  <script defer src="js/analyzer-search.js"></script>
+  <script defer src="js/templates.js"></script>
+  <script defer src="js/app.js"></script>
 </head>
 <body>
-<div id="errorBanner"></div>
-<div id="app">
-<header class="topbar">
-<a href="../in4/index.html" class="topbar-hub-btn" title="Về trang cá nhân (in4)">← in4</a>
-<div class="brand">
-<div class="logo">Fw</div>
-<div class="name"><b>Fwrt</b><small>FLOWCHART EDITOR v2</small></div>
-</div>
-<div class="tools">
-<button class="icon" id="btnTogglePalette" title="Ẩn/Hiện bảng hình (Ctrl+B)" aria-label="Ẩn/Hiện bảng hình">◀</button>
-<span class="divider"></span>
-<button class="icon" id="btnUndo" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">↶</button>
-<button class="icon" id="btnRedo" title="Làm lại (Ctrl+Y)" aria-label="Làm lại">↷</button>
-<button class="icon" id="btnSearch" title="Tìm kiếm & Thay thế (Ctrl+F)" aria-label="Tìm kiếm">🔍</button>
-<button class="icon" id="btnMetrics" title="Thống kê & Độ phức tạp McCabe (Alt+M)" aria-label="Thống kê lưu đồ">📊</button>
-<button class="icon" id="btnWatermark" title="Đóng dấu bản quyền / Watermark" aria-label="Đóng dấu bản quyền">💧</button>
-<button class="icon" id="btnCmd" title="Command Palette (Ctrl+K)" aria-label="Command Palette">⌘</button>
-<button class="icon" id="btnHelp" title="Trợ giúp (?)" aria-label="Trợ giúp">?</button>
-<button class="icon" id="btnAbout" title="Giới thiệu" aria-label="Giới thiệu">ℹ</button>
-<button class="icon" id="btnBackup" title="Sao lưu / Khôi phục" aria-label="Sao lưu / Khôi phục">💾</button>
-<span class="divider"></span>
-<button class="icon" id="btnZoomOut" title="Thu nhỏ" aria-label="Thu nhỏ">−</button>
-<span id="zoomLabel">100%</span>
-<button class="icon" id="btnZoomIn" title="Phóng to" aria-label="Phóng to">+</button>
-<button id="btnFit" title="Vừa khung (Ctrl+0)">Vừa khung</button>
-<span class="divider"></span>
-<label class="chk"><input type="checkbox" id="chkGrid" checked> Lưới</label>
-<label class="chk"><input type="checkbox" id="chkSnap"> Bám</label>
-<label class="chk"><input type="checkbox" id="chkSplitPorts" checked onchange="render(true)" title="Mặc định chung cho mọi đường nối — có thể ghi đè riêng từng đường trong bảng thuộc tính"> Tách mũi</label>
-<label class="chk"><input type="checkbox" id="chkGuides" checked title="Hiện đường gióng thông minh khi kéo/resize hình"> Guides</label>
-<span class="divider"></span>
-<button id="btnNew" title="Tạo mới">Mới</button>
-<button id="btnOpen" title="Mở file .json">Mở</button>
-<button id="btnSave" title="Lưu file .json (Ctrl+S)">Lưu</button>
-<button id="btnExport" title="Xuất file">⤓ Xuất</button>
-<button id="btnPng" class="primary" title="Xuất ảnh PNG nhanh">⤓ PNG</button>
-</div>
-</header>
-<div class="tabsbar">
-<div class="tabs-wrap">
-<button class="tab-scroll-btn" id="tabScrollLeft" title="Cuộn trái" aria-label="Cuộn tab sang trái">‹</button>
-<div class="tabs" id="tabsList"></div>
-<button class="tab-scroll-btn" id="tabScrollRight" title="Cuộn phải" aria-label="Cuộn tab sang phải">›</button>
-</div>
-<button class="tab-add" id="btnAddPage" title="Thêm trang (Ctrl+T)" aria-label="Thêm trang mới">+</button>
-<button class="tab-dropdown-btn" id="tabDropdownBtn" title="Danh sách tab" aria-label="Danh sách tab">▾</button>
-<div style="flex:1"></div>
-<div class="tab-actions">
-<button id="btnTemplates" title="Chèn mẫu">📋 Mẫu</button>
-<button id="btnAutoLayout" title="Sắp xếp tự động">⚡ Sắp xếp</button>
-<button class="icon" id="btnTheme" title="Chế độ tối" aria-label="Chuyển chế độ sáng/tối">🌙</button>
-<button class="icon" id="btnFullscreen" title="Toàn màn hình (F11)" aria-label="Toàn màn hình">⛶</button>
-</div>
-</div>
-<div class="tab-dropdown" id="tabDropdown"></div>
-<div class="body">
-<aside class="palette" id="palette"></aside>
-<main class="canvas-wrap" id="canvasWrap">
-<svg id="svg">
-<defs id="defs"></defs>
-<g id="viewport">
-<g id="groupsLayer"></g>
-<g id="edgesLayer"></g>
-<g id="nodesLayer"></g>
-<g id="overlayLayer"></g>
-</g>
-</svg>
-<div class="mode-indicator" id="modeIndicator"></div>
-<div class="perf-badge" id="perfBadge"></div>
-<div class="zoombar">
-<span>Zoom: <b id="zoomLabel2">100%</b></span>
-<span>·</span>
-<span>Hình: <b id="statNodes">0</b></span>
-<span>·</span>
-<span>Nối: <b id="statEdges">0</b></span>
-</div>
-<div class="minimap" id="minimap">
-<svg id="minimapSvg"></svg>
-<div class="minimap-tools">
-<button id="mmFit" title="Vừa khung" aria-label="Vừa khung minimap">⛶</button>
-<button id="mmCenter" title="Căn giữa canvas" aria-label="Căn giữa canvas">⌖</button>
-</div>
-</div>
-<div class="search-panel" id="searchPanel">
-<input type="text" id="searchInput" placeholder="Tìm… (text, tag:xxx, type:xxx, color:#xxx)">
-<div class="search-hint">Ví dụ: <code>tag:api type:diamond</code> · <code>color:#dbeafe</code></div>
-<div class="search-replace-row">
-<input type="text" id="replaceInput" placeholder="Thay thế bằng…">
-<button id="btnReplaceNext" title="Thay thế từ khóa kế tiếp">Thay thế</button>
-<button id="btnReplaceAll" title="Thay thế toàn bộ sơ đồ">Tất cả</button>
-</div>
-<div class="search-results" id="searchResults"></div>
-</div>
-</main>
-<aside class="inspector" id="inspector"></aside>
-</div>
-</div>
-<div class="modal-bg" id="helpModal">
-<div class="modal">
-<div class="modal-header"><h2>Phím tắt & Hướng dẫn</h2><button class="modal-close" id="helpClose" aria-label="Đóng">✕</button></div>
-<div class="modal-body" id="helpBody"></div>
-</div>
-</div>
-<div class="modal-bg" id="dlgModal">
-<div class="modal" style="max-width:440px">
-<div class="modal-header">
-<h2 id="dlgTitle">Thông báo</h2>
-<button class="modal-close" id="dlgClose" aria-label="Đóng">✕</button>
-</div>
-<div class="modal-body">
-<div class="modal-msg" id="dlgMessage"></div>
-<input type="text" class="modal-input" id="dlgInput" style="display:none">
-</div>
-<div class="modal-footer">
-<button id="dlgCancel">Huỷ</button>
-<button id="dlgOk" class="primary">OK</button>
-</div>
-</div>
-</div>
-<div class="modal-bg" id="aboutModal">
-<div class="modal">
-<div class="modal-header">
-<h2>ℹ️ Giới thiệu Fwrt</h2>
-<button class="modal-close" id="aboutClose" aria-label="Đóng">✕</button>
-</div>
-<div class="modal-body" id="aboutBody"></div>
-</div>
-</div>
-<div class="modal-bg" id="backupModal">
-<div class="modal">
-<div class="modal-header">
-<h2>💾 Sao lưu &amp; Khôi phục</h2>
-<button class="modal-close" id="backupClose" aria-label="Đóng">✕</button>
-</div>
-<div class="modal-body" id="backupBody"></div>
-</div>
-</div>
-<div class="cmd-overlay" id="cmdOverlay">
-<div class="cmd-palette">
-<input type="text" class="cmd-input" id="cmdInput" placeholder="Gõ lệnh… (Ctrl+K)">
-<div class="cmd-list" id="cmdList"></div>
-</div>
-</div>
-<div class="toast" id="toast"><span class="toast-icon"></span><span class="toast-text"></span></div>
-<div class="ctx-menu" id="ctxMenu"></div>
-<input type="file" id="fileInput" accept=".json,application/json" style="display:none">
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <a id="hubBackLink" href="../in4/index.html" class="topbar-hub-btn" title="Về trang cá nhân (in4)">← in4</a>
+        <div class="brand">
+          <div class="logo" aria-hidden="true">Fw</div>
+          <div class="name"><b>Fwrt</b><small>DIAGRAM STUDIO v10</small></div>
+        </div>
+      </div>
 
-<!-- SCRIPTS: Clean Modular Architecture -->
-<script src="js/constants-shapes.js"></script>
-<script src="js/canvas-engine.js"></script>
-<script src="js/templates.js"></script>
-<script src="js/diagram-analyzer.js"></script>
-<script src="js/app.js"></script>
+      <div class="tools" role="toolbar" aria-label="Công cụ chính">
+        <button type="button" class="icon" id="btnTogglePalette" title="Ẩn/Hiện bảng hình (Ctrl+B)" aria-label="Ẩn/Hiện bảng hình">◀</button>
+        <button type="button" class="icon mobile-only" id="btnToggleInspector" title="Thuộc tính" aria-label="Mở bảng thuộc tính">🎛</button>
+        <span class="divider"></span>
+        <button type="button" class="icon" id="btnUndo" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">↶</button>
+        <button type="button" class="icon" id="btnRedo" title="Làm lại (Ctrl+Y)" aria-label="Làm lại">↷</button>
+        <button type="button" class="icon" id="btnSearch" title="Tìm & Thay thế (Ctrl+F)" aria-label="Tìm kiếm">🔍</button>
+        <button type="button" class="icon" id="btnLayers" title="Quản lý Layers" aria-label="Quản lý Layers">📚</button>
+        <button type="button" class="icon" id="btnQuickFlow" title="Tạo sơ đồ từ dàn ý" aria-label="Dàn ý thành sơ đồ">📝</button>
+        <button type="button" class="icon" id="btnMetrics" title="Thống kê & McCabe (Alt+M)" aria-label="Thống kê lưu đồ">📊</button>
+        <button type="button" class="icon" id="btnWatermark" title="Đóng dấu bản quyền / Watermark" aria-label="Đóng dấu bản quyền">💧</button>
+        <button type="button" class="icon" id="btnCmd" title="Command Palette (Ctrl+K)" aria-label="Command Palette">⌘</button>
+        <button type="button" class="icon" id="btnBackup" title="Sao lưu & Khôi phục" aria-label="Sao lưu và khôi phục">💾</button>
+        <button type="button" class="icon" id="btnHelp" title="Phím tắt (?)" aria-label="Trợ giúp">?</button>
+        <button type="button" class="icon" id="btnAbout" title="Giới thiệu Fwrt v10" aria-label="Giới thiệu">ℹ</button>
+        <span class="divider hide-sm"></span>
+        <button type="button" class="icon hide-sm" id="btnZoomOut" title="Thu nhỏ" aria-label="Thu nhỏ">−</button>
+        <span id="zoomLabel" class="hide-sm">100%</span>
+        <button type="button" class="icon hide-sm" id="btnZoomIn" title="Phóng to" aria-label="Phóng to">+</button>
+        <button type="button" id="btnFit" class="hide-sm" title="Vừa khung (Ctrl+0)">Vừa khung</button>
+        <span class="divider hide-md"></span>
+        <label class="chk hide-md"><input type="checkbox" id="chkGrid" checked> Lưới</label>
+        <label class="chk hide-md"><input type="checkbox" id="chkSnap"> Bám</label>
+        <label class="chk hide-md" title="Tự tách cổng khi nhiều đường nối chung cạnh"><input type="checkbox" id="chkSplitPorts" checked> Tách mũi</label>
+        <label class="chk hide-md" title="Hiện đường gióng thông minh"><input type="checkbox" id="chkGuides" checked> Guides</label>
+        <span class="divider"></span>
+        <button type="button" id="btnNew" class="hide-sm" title="Tạo mới">Mới</button>
+        <button type="button" id="btnOpen" title="Mở file .json hoặc .mmd">Mở</button>
+        <button type="button" id="btnSave" class="hide-sm" title="Lưu dự án .json (Ctrl+S)">Lưu</button>
+        <button type="button" id="btnExport" title="Xuất SVG / PNG / Mermaid / In">⤓ Xuất</button>
+        <button type="button" id="btnPng" class="primary" title="Xuất ảnh PNG nhanh">⤓ PNG</button>
+      </div>
+    </header>
+
+    <div class="tabsbar">
+      <div class="tabs-wrap">
+        <button type="button" class="tab-scroll-btn" id="tabScrollLeft" title="Cuộn trái" aria-label="Cuộn tab sang trái">‹</button>
+        <div class="tabs" id="tabsList" role="tablist"></div>
+        <button type="button" class="tab-scroll-btn" id="tabScrollRight" title="Cuộn phải" aria-label="Cuộn tab sang phải">›</button>
+      </div>
+      <button type="button" class="tab-add" id="btnAddPage" title="Thêm trang mới (Ctrl+T)" aria-label="Thêm trang mới">+</button>
+      <button type="button" class="tab-dropdown-btn" id="tabDropdownBtn" title="Danh sách trang" aria-label="Danh sách trang">▾</button>
+      <div class="tabs-spacer"></div>
+      <div class="tab-actions">
+        <button type="button" id="btnTemplates" title="Chèn mẫu sơ đồ">📋 <span class="hide-xs">Mẫu</span></button>
+        <button type="button" id="btnAutoLayout" title="Sắp xếp tự động">⚡ <span class="hide-xs">Sắp xếp</span></button>
+        <button type="button" class="icon" id="btnTheme" title="Chuyển Sáng / Tối" aria-label="Chuyển chế độ sáng hoặc tối">🌙</button>
+        <button type="button" class="icon hide-sm" id="btnFullscreen" title="Toàn màn hình" aria-label="Toàn màn hình">⛶</button>
+      </div>
+    </div>
+
+    <div class="tab-dropdown" id="tabDropdown"></div>
+
+    <div class="body">
+      <div class="drawer-backdrop" id="drawerBackdrop"></div>
+      <aside class="palette" id="palette" aria-label="Bảng hình khối"></aside>
+
+      <main class="canvas-wrap" id="canvasWrap">
+        <svg id="svg" aria-label="Vùng vẽ lưu đồ">
+          <defs id="defs"></defs>
+          <g id="viewport">
+            <g id="groupsLayer"></g>
+            <g id="edgesLayer"></g>
+            <g id="nodesLayer"></g>
+            <g id="overlayLayer"></g>
+          </g>
+        </svg>
+
+        <div class="perf-badge" id="perfBadge"></div>
+        <div class="zoombar">
+          <span>Zoom: <b id="zoomLabel2">100%</b></span>
+          <span>·</span>
+          <span>Hình: <b id="statNodes">0</b></span>
+          <span>·</span>
+          <span>Nối: <b id="statEdges">0</b></span>
+        </div>
+
+        <div class="minimap" id="minimap">
+          <svg id="minimapSvg" aria-label="Bản đồ thu nhỏ"></svg>
+          <div class="minimap-tools">
+            <button type="button" id="mmFit" title="Vừa khung" aria-label="Vừa khung minimap">⛶</button>
+            <button type="button" id="mmCenter" title="Căn giữa" aria-label="Căn giữa canvas">⌖</button>
+          </div>
+        </div>
+
+        <div class="search-panel" id="searchPanel" role="region" aria-label="Tìm kiếm và thay thế">
+          <div class="search-head">
+            <input type="text" id="searchInput" placeholder="Tìm… (text, tag:xxx, type:xxx, color:#xxx)">
+            <button type="button" class="icon" id="btnSearchClose" aria-label="Đóng tìm kiếm">✕</button>
+          </div>
+          <div class="search-hint">Ví dụ: <code>tag:api type:diamond</code> · <code>color:#dbeafe</code></div>
+          <div class="search-replace-row">
+            <input type="text" id="replaceInput" placeholder="Thay thế bằng…">
+            <button type="button" id="btnReplaceNext" title="Thay thế 1 kết quả tiếp theo">Thay 1</button>
+            <button type="button" id="btnReplaceAll" title="Thay thế toàn bộ sơ đồ">Tất cả</button>
+          </div>
+          <div class="search-results" id="searchResults"></div>
+        </div>
+      </main>
+
+      <aside class="inspector" id="inspector" aria-label="Thuộc tính"></aside>
+    </div>
+  </div>
+
+  <!-- Native <dialog> Modals -->
+  <dialog id="dlgModal" class="fw-dialog fw-dialog-sm" closedby="any">
+    <div class="modal-header">
+      <h2 id="dlgTitle">Thông báo</h2>
+      <button type="button" class="modal-close" id="dlgClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-msg" id="dlgMessage"></p>
+      <input type="text" class="modal-input" id="dlgInput" style="display:none">
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="dlgCancel">Huỷ</button>
+      <button type="button" id="dlgOk" class="primary">OK</button>
+    </div>
+  </dialog>
+
+  <dialog id="helpModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>⌨️ Phím tắt &amp; Hướng dẫn</h2>
+      <button type="button" class="modal-close" id="helpClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body" id="helpBody"></div>
+  </dialog>
+
+  <dialog id="aboutModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>ℹ️ Giới thiệu Fwrt v10</h2>
+      <button type="button" class="modal-close" id="aboutClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body" id="aboutBody"></div>
+  </dialog>
+
+  <dialog id="backupModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>💾 Sao lưu &amp; Khôi phục</h2>
+      <button type="button" class="modal-close" id="backupClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body" id="backupBody"></div>
+  </dialog>
+
+  <dialog id="metricsModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>📊 Phân tích &amp; Độ phức tạp McCabe</h2>
+      <button type="button" class="modal-close" id="metricsClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body" id="metricsBody"></div>
+  </dialog>
+
+  <dialog id="quickFlowModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>📝 Tạo Sơ Đồ Từ Dàn Ý (Text-to-Flowchart)</h2>
+      <button type="button" class="modal-close" id="quickFlowClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">Nhập từng dòng hoặc dùng <code>-&gt;</code>, thêm <code>?</code> cho hình thoi điều kiện, <code>Bắt đầu</code> / <code>Kết thúc</code> cho hình bầu dục:</p>
+      <textarea id="quickFlowInput" class="modal-textarea" rows="8">Bắt đầu -&gt; Nhận dữ liệu
+Nhận dữ liệu -&gt; Hợp lệ?
+Hợp lệ? -&gt; [Có] Lưu Database
+Hợp lệ? -&gt; [Không] Báo lỗi
+Lưu Database -&gt; Kết thúc</textarea>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="btnApplyQuickFlow" class="primary">⚡ Tạo sơ đồ ngay</button>
+    </div>
+  </dialog>
+
+  <dialog id="mermaidModal" class="fw-dialog" closedby="any">
+    <div class="modal-header">
+      <h2>🧜 Nhập Mã Mermaid (.mmd)</h2>
+      <button type="button" class="modal-close" id="mermaidClose" aria-label="Đóng">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">Dán mã <code>flowchart TD</code> / <code>graph LR</code> để dựng lại thành lưu đồ tương tác:</p>
+      <textarea id="mermaidInput" class="modal-textarea" rows="8">flowchart TD
+    A(["Bắt đầu"]) --&gt; B{"Đã đăng nhập?"}
+    B --&gt;|"Có"| C["Mở Dashboard"]
+    B -.-&gt;|"Chưa"| D["Trang Đăng Nhập"]</textarea>
+    </div>
+    <div class="modal-footer">
+      <button type="button" id="btnApplyMermaid" class="primary">📥 Dựng sơ đồ</button>
+    </div>
+  </dialog>
+
+  <dialog id="cmdOverlay" class="fw-dialog fw-dialog-cmd" closedby="any">
+    <div class="cmd-palette">
+      <input type="text" class="cmd-input" id="cmdInput" placeholder="Gõ tên lệnh… (Ctrl+K, Esc để đóng)">
+      <div class="cmd-list" id="cmdList"></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"><span class="toast-icon"></span><span class="toast-text"></span></div>
+  <div class="ctx-menu" id="ctxMenu" role="menu"></div>
+  <input type="file" id="fileInput" accept=".json,.mmd,.txt,application/json" style="display:none">
 </body>
 </html>

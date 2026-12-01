@@ -1,0 +1,16 @@
+{
+  "name": "Fwrt Diagram Studio",
+  "short_name": "Fwrt v10",
+  "description": "Trình vẽ lưu đồ SVG 120fps, 42 hình khối, Mermaid 2 chiều, McCabe và xuất file chất lượng cao offline.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%234f46e5'/%3E%3Ctext x='96' y='124' font-family='sans-serif' font-weight='800' font-size='84' text-anchor='middle' fill='%23ffffff'%3EFw%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}

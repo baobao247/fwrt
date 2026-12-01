@@ -1,1165 +1,1120 @@
 /* ==================================================================
-BUILD EDGE PATH — 4 routing modes, supports corner radius
+   FWRT v10.0 — 120FPS TRANSFORM ENGINE, ROUTING, JUMP ARCS & SCENE RENDERER
+   Dual-mode Zero-Build IIFE namespace: window.Fwrt.Canvas
 ================================================================== */
-function buildOrthogonalPolyline(p1, s1, p2, s2, offset) {
-offset = offset || 0;
-const gap = Math.max(22, Math.min(34, 8 + offset * 0.25));
-const e1 = shiftPt(p1, s1, gap);
-const e2 = shiftPt(p2, s2, gap);
-const h1 = s1 === 'left' || s1 === 'right';
-const h2 = s2 === 'left' || s2 === 'right';
-const pts = [p1, e1];
-if (h1 && h2) {
-// Cả 2 theo phương ngang → dịch đoạn dọc ở giữa
-const baseX = (e1.x + e2.x) / 2;
-// Nếu 2 đầu đối diện nhau, offset theo trục dọc để tách song song
-const mx = baseX + offset;
-pts.push({ x: mx, y: e1.y }, { x: mx, y: e2.y });
-} else if (!h1 && !h2) {
-// Cả 2 theo phương dọc → dịch đoạn ngang ở giữa
-const baseY = (e1.y + e2.y) / 2;
-const my = baseY + offset;
-pts.push({ x: e1.x, y: my }, { x: e2.x, y: my });
-} else if (h1) {
-// Ra ngang, vào dọc
-pts.push({ x: e2.x + offset, y: e1.y });
-} else {
-// Ra dọc, vào ngang
-pts.push({ x: e1.x, y: e2.y + offset });
-}
-pts.push(e2, p2);
-// Loại bỏ điểm trùng
-const filt = [pts[0]];
-for (let i = 1; i < pts.length; i++) {
-const l = filt[filt.length - 1];
-if (Math.abs(pts[i].x - l.x) > 0.5 || Math.abs(pts[i].y - l.y) > 0.5) filt.push(pts[i]);
-}
-return filt;
-}
-function buildEdgePath(p1, s1, p2, s2, routing, cornerRadius, offset) {
-cornerRadius = cornerRadius || 0;
-offset = offset || 0;
-if (routing === 'straight') {
-// Thẳng: vẫn offset nhẹ nếu song song
-const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
-// Dịch vuông góc với hướng
-const dx = p2.x - p1.x, dy = p2.y - p1.y;
-const L = Math.hypot(dx, dy) || 1;
-const nx = -dy / L * offset, ny = dx / L * offset;
-return { d: 'M ' + p1.x + ' ' + p1.y + ' L ' + (p2.x + nx) + ' ' + (p2.y + ny), mid: { x: mx + nx / 2, y: my + ny / 2 } };
-}
-if (routing === 'orthogonal' || routing === 'orthogonal_rounded') {
-const filt = buildOrthogonalPolyline(p1, s1, p2, s2, offset);
-const mid = polylineMidpoint(filt);
-if (routing === 'orthogonal' || cornerRadius <= 0 || filt.length < 3) {
-let dstr = 'M ' + filt[0].x + ' ' + filt[0].y;
-for (let i = 1; i < filt.length; i++) dstr += ' L ' + filt[i].x + ' ' + filt[i].y;
-return { d: dstr, mid, filt };
-}
-// Bo góc: dùng quadratic ở mỗi góc, bán kính giới hạn theo độ dài 2 đoạn kề
-let d = 'M ' + filt[0].x + ' ' + filt[0].y;
-for (let i = 1; i < filt.length - 1; i++) {
-const prev = filt[i - 1], cur = filt[i], next = filt[i + 1];
-const dPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y);
-const dNext = Math.hypot(next.x - cur.x, next.y - cur.y);
-const r = Math.min(cornerRadius, dPrev / 2, dNext / 2);
-const t1 = dPrev > 0 ? r / dPrev : 0;
-const before = { x: cur.x - (cur.x - prev.x) * t1, y: cur.y - (cur.y - prev.y) * t1 };
-const t2 = dNext > 0 ? r / dNext : 0;
-const after = { x: cur.x + (next.x - cur.x) * t2, y: cur.y + (next.y - cur.y) * t2 };
-d += ' L ' + before.x.toFixed(2) + ' ' + before.y.toFixed(2);
-d += ' Q ' + cur.x + ' ' + cur.y + ' ' + after.x.toFixed(2) + ' ' + after.y.toFixed(2);
-}
-d += ' L ' + filt[filt.length - 1].x + ' ' + filt[filt.length - 1].y;
-return { d, mid, filt };
-}
-// Curve: kiểm soát độ dài control point theo HƯỚNG của port, không theo khoảng cách thô
-const dx = p2.x - p1.x, dy = p2.y - p1.y;
-const dist = Math.hypot(dx, dy);
-const h1 = s1 === 'left' || s1 === 'right';
-const h2 = s2 === 'left' || s2 === 'right';
-let d1, d2;
-if (h1 && h2)      { d1 = Math.max(36, Math.abs(dx) * 0.5); d2 = Math.max(36, Math.abs(dx) * 0.5); }
-else if (!h1 && !h2){ d1 = Math.max(36, Math.abs(dy) * 0.5); d2 = Math.max(36, Math.abs(dy) * 0.5); }
-else                { d1 = Math.max(36, Math.min(dist * 0.5, (h1 ? Math.abs(dx) : Math.abs(dy)) + 30));
-d2 = Math.max(36, Math.min(dist * 0.5, (h2 ? Math.abs(dx) : Math.abs(dy)) + 30)); }
-d1 = Math.min(d1, 200); d2 = Math.min(d2, 200);
-const c1 = shiftPt(p1, s1, d1);
-const c2 = shiftPt(p2, s2, d2);
-// Offset cho curve: dịch vuông góc với đường nối
-const L = dist || 1;
-const nx = -dy / L * offset * 0.6, ny = dx / L * offset * 0.6;
-const midBase = { x: (p1.x + 3 * c1.x + 3 * c2.x + p2.x) / 8, y: (p1.y + 3 * c1.y + 3 * c2.y + p2.y) / 8 };
-return {
-d: 'M ' + p1.x + ' ' + p1.y +
-' C ' + (c1.x + nx) + ' ' + (c1.y + ny) + ' ' +
-(c2.x + nx) + ' ' + (c2.y + ny) + ' ' + p2.x + ' ' + p2.y,
-mid: { x: midBase.x + nx, y: midBase.y + ny }
-};
-}
-/* ==================================================================
-OBSTACLE AVOIDANCE
-================================================================== */
-function segmentIntersectsRect(x1, y1, x2, y2, rect) {
-// Chỉ check segment axis-aligned (vuông góc/horizontal)
-if (Math.abs(x1 - x2) > 0.5 && Math.abs(y1 - y2) > 0.5) return false;
-const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
-const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-if (maxX < rect.x || minX > rect.x + rect.w) return false;
-if (maxY < rect.y || minY > rect.y + rect.h) return false;
-if (Math.abs(x1 - x2) < 0.5) {
-return x1 >= rect.x && x1 <= rect.x + rect.w &&
-maxY >= rect.y && minY <= rect.y + rect.h;
-}
-return y1 >= rect.y && y1 <= rect.y + rect.h &&
-maxX >= rect.x && minX <= rect.x + rect.w;
-}
-function avoidObstacles(filt, obstacles, padding) {
-if (!filt || filt.length < 2 || !obstacles.length) return filt;
-padding = padding == null ? 14 : padding;
-const result = [filt[0]];
-for (let i = 1; i < filt.length; i++) {
-const p1 = result[result.length - 1];
-const p2 = filt[i];
-let bestDetour = null;
-let bestDist = Infinity;
-for (const o of obstacles) {
-const r = { x: o.x - padding, y: o.y - padding,
-w: o.w + padding * 2, h: o.h + padding * 2 };
-if (!segmentIntersectsRect(p1.x, p1.y, p2.x, p2.y, r)) continue;
-// Cần detour
-if (Math.abs(p1.y - p2.y) < 0.5) {
-// Đường ngang → vòng trên hoặc dưới
-const topY = r.y;
-const botY = r.y + r.h;
-const dTop = Math.abs(p1.y - topY);
-const dBot = Math.abs(p1.y - botY);
-const detourY = dTop < dBot ? topY : botY;
-const dist = Math.min(dTop, dBot);
-if (dist < bestDist) {
-bestDist = dist;
-bestDetour = { axis: 'y', value: detourY };
-}
-} else if (Math.abs(p1.x - p2.x) < 0.5) {
-// Đường dọc → vòng trái hoặc phải
-const leftX = r.x;
-const rightX = r.x + r.w;
-const dL = Math.abs(p1.x - leftX);
-const dR = Math.abs(p1.x - rightX);
-const detourX = dL < dR ? leftX : rightX;
-const dist = Math.min(dL, dR);
-if (dist < bestDist) {
-bestDist = dist;
-bestDetour = { axis: 'x', value: detourX };
-}
-}
-}
-if (bestDetour) {
-if (bestDetour.axis === 'y') {
-result.push({ x: p1.x, y: bestDetour.value });
-result.push({ x: p2.x, y: bestDetour.value });
-} else {
-result.push({ x: bestDetour.value, y: p1.y });
-result.push({ x: bestDetour.value, y: p2.y });
-}
-}
-result.push(p2);
-}
-// Lọc điểm trùng
-const filt2 = [result[0]];
-for (let i = 1; i < result.length; i++) {
-const l = filt2[filt2.length - 1];
-if (Math.abs(result[i].x - l.x) > 0.5 || Math.abs(result[i].y - l.y) > 0.5) {
-filt2.push(result[i]);
-}
-}
-return filt2;
-}
-function polylineMidpoint(filt) {
-let total = 0;
-for (let i = 1; i < filt.length; i++) total += Math.hypot(filt[i].x - filt[i-1].x, filt[i].y - filt[i-1].y);
-const target = total / 2;
-let acc = 0;
-for (let i = 1; i < filt.length; i++) {
-const seg = Math.hypot(filt[i].x - filt[i-1].x, filt[i].y - filt[i-1].y);
-if (acc + seg >= target) {
-const t = seg > 0 ? (target - acc) / seg : 0;
-return { x: filt[i-1].x + (filt[i].x - filt[i-1].x) * t, y: filt[i-1].y + (filt[i].y - filt[i-1].y) * t };
-}
-acc += seg;
-}
-return filt[filt.length - 1];
-}
-function polylinePoint(filt, ratio) {
-let total = 0;
-for (let i = 1; i < filt.length; i++) total += Math.hypot(filt[i].x - filt[i-1].x, filt[i].y - filt[i-1].y);
-const target = total * ratio;
-let acc = 0;
-for (let i = 1; i < filt.length; i++) {
-const seg = Math.hypot(filt[i].x - filt[i-1].x, filt[i].y - filt[i-1].y);
-if (acc + seg >= target) {
-const t = seg > 0 ? (target - acc) / seg : 0;
-return { x: filt[i-1].x + (filt[i].x - filt[i-1].x) * t, y: filt[i-1].y + (filt[i].y - filt[i-1].y) * t };
-}
-acc += seg;
-}
-return filt[filt.length - 1];
-}
-const getNode = id => nodes.find(n => n.id === id);
-const getEdge = id => edges.find(e => e.id === id);
-function pushRecentColor(fill, stroke) {
-const key = fill + '|' + stroke;
-recentColors = recentColors.filter(c => c.fill + '|' + c.stroke !== key);
-recentColors.unshift({ fill, stroke });
-recentColors = recentColors.slice(0, 16);
-safeStorage.set('fwrt-recent-colors', JSON.stringify(recentColors));
-}
-/* ==================================================================
-RENDER
-================================================================== */
-function isNodeInViewport(n, margin) {
-margin = margin == null ? 240 : margin;
-const r = canvasWrap.getBoundingClientRect();
-const x1 = (-view.x) / view.k - margin;
-const y1 = (-view.y) / view.k - margin;
-const x2 = (r.width - view.x) / view.k + margin;
-const y2 = (r.height - view.y) / view.k + margin;
-return !(n.x + n.w < x1 || n.x > x2 || n.y + n.h < y1 || n.y > y2);
-}
-function render(skipInspector) {
-if (!viewport) return;
-_perfStartTime = performance.now();
-_portData = precomputePorts();  viewport.setAttribute('transform', 'translate(' + view.x + ' ' + view.y + ') scale(' + view.k + ')');
-edgesLayer.textContent = '';
-nodesLayer.textContent = '';
-overlayLayer.textContent = '';
-if (groupsLayer) groupsLayer.textContent = '';
-const isMobile = document.body.classList.contains('is-mobile');
-const cullThreshold = isMobile ? 60 : 120;
-const cull = nodes.length > cullThreshold;
-groups.forEach(g => {
-const el = makeGroupEl(g);
-if (el && groupsLayer) groupsLayer.appendChild(el);
-});
-edges.forEach(e => {
-if (cull) {
-const a = getNode(e.from), b = getNode(e.to);
-if (a && b && !isNodeInViewport(a) && !isNodeInViewport(b)) return;
-}
-const el = makeEdgeEl(e);
-if (el) edgesLayer.appendChild(el);
-});
-nodes.forEach(n => {
-if (cull && !isNodeInViewport(n)) return;
-const el = makeNodeEl(n);
-if (el) {
-if (!skipInspector) {
-// đánh dấu node mới tạo bằng data attribute
-el.dataset._fresh = '0';
-}
-nodesLayer.appendChild(el);
-}
-});  drawOverlay();
-updateGrid();
-if (skipInspector) updateMinimapViewportOnly(); else drawMinimap();
-if (!skipInspector) updateInspector();
-const pct = Math.round(view.k * 100) + '%';
-if (zoomLabel) zoomLabel.textContent = pct;
-if (zoomLabel2) zoomLabel2.textContent = pct;
-if (statNodes) statNodes.textContent = nodes.length;
-if (statEdges) statEdges.textContent = edges.length;
-const _dt = performance.now() - _perfStartTime;
-if (_showPerfBadge) {
-const badge = $('perfBadge');
-if (badge) {
-badge.innerHTML = '⚡ <b>' + _dt.toFixed(1) + 'ms</b> · ' + nodes.length + ' node · ' + edges.length + ' nối';
-badge.classList.add('show');
-}
-}
-}function makeNodeEl(n) {
-const layer = getLayer(n.layerId || 'default');
-if (layer && !layer.visible) return null;
-const layerLocked = !!(layer && layer.locked);
-const g = svgEl('g', {
-class: 'node' + (selected.nodes.has(n.id) ? ' selected' : '') + ((n.locked || layerLocked) ? ' locked' : '') + (n.sticky ? ' sticky' : '') + (n._fresh ? ' appearing' : ''),
-'data-id': n.id
-});
-if (linkTargetId === n.id) {
-const hp = shapePaths(n.type, n.x - 5, n.y - 5, n.w + 10, n.h + 10, n)[0];
-g.appendChild(svgEl('path', { d: hp, class: 'target-highlight' }));
-}
-const paths = shapePaths(n.type, n.x, n.y, n.w, n.h, n);
-paths.forEach((d, i) => {
-g.appendChild(svgEl('path', {
-d, class: i === 0 ? 'node-shape' : '',
-fill: i === 0 ? n.fill : 'none',
-stroke: n.stroke, 'stroke-width': n.strokeWidth || 2,
-'stroke-linejoin': 'round', 'stroke-linecap': 'round'
-}));
-});
-if (selected.nodes.has(n.id)) {
-const b = shapePaths(n.type, n.x - 3, n.y - 3, n.w + 6, n.h + 6, n)[0];
-g.appendChild(svgEl('path', { d: b, class: 'sel-outline' }));
-}
-const layout = computeTextLayout(n);
-if (layout) {
-const fs = layout.fs, lines = layout.lines, weight = layout.weight;
-const fstyle = layout.fstyle, lineH = layout.lineH;
-const totalH = (lines.length - 1) * lineH;
-const vAlign = n.vAlign || 'middle';
-let startY = n.y + n.h / 2 - totalH / 2;
-if (vAlign === 'top') startY = n.y + 8 + fs * 0.5;
-else if (vAlign === 'bottom') startY = n.y + n.h - 8 - totalH - fs * 0.5;
-const hAlign = n.hAlign || 'center';
-const pad = shapeInnerPad(n.type, n.w, n.h, n);
-let tx = n.x + n.w / 2, anchor = 'middle';
-if (hAlign === 'left') { tx = n.x + pad; anchor = 'start'; }
-else if (hAlign === 'right') { tx = n.x + n.w - pad; anchor = 'end'; }
-const t = svgEl('text', {
-x: tx, y: startY, 'text-anchor': anchor,
-'dominant-baseline': 'middle', 'font-size': fs, 'font-family': FONT,
-'font-weight': weight, 'font-style': fstyle || 'normal',
-fill: n.textColor || '#1e2433',
-style: 'pointer-events:none;user-select:none'
-});
-lines.forEach((ln, i) => {
-const ts = svgEl('tspan', { x: tx, dy: i === 0 ? 0 : lineH });
-ts.textContent = ln;
-t.appendChild(ts);
-});
-g.appendChild(t);
-}
-if (n.icon) {
-const iconSize = Math.min(18, n.h * 0.4);
-const bx = n.x + iconSize * 0.75;
-const by = n.y + iconSize * 0.75;
-const tIcon = svgEl('text', {
-x: bx, y: by,
-'text-anchor': 'middle',
-'dominant-baseline': 'middle',
-'font-size': iconSize,
-'font-family': FONT,
-class: 'node-icon',
-style: 'pointer-events:none;user-select:none'
-});
-tIcon.textContent = n.icon;
-g.appendChild(tIcon);
-}
-if (!n.locked && !n.sticky) {
-['top', 'right', 'bottom', 'left'].forEach(side => {
-const p = portPos(n, side);
-const pg = svgEl('g', { class: 'port', 'data-side': side, 'data-node': n.id });
-pg.appendChild(svgEl('circle', { cx: p.x, cy: p.y, r: 12, fill: 'transparent', 'pointer-events': 'all' }));
-pg.appendChild(svgEl('circle', {
-cx: p.x, cy: p.y, r: 5, class: 'port-dot',
-fill: '#fff', stroke: n.stroke, 'stroke-width': 2, 'pointer-events': 'none'
-}));
-g.appendChild(pg);
-});
-}
-if (n.locked) {
-const bx = n.x + n.w - 10, by = n.y + 10;
-const lk = svgEl('g', { class: 'lock-badge' });
-lk.appendChild(svgEl('circle', { cx: bx, cy: by, r: 9, fill: '#fff', stroke: '#94a3b8', 'stroke-width': 1.5 }));
-const t = svgEl('text', {
-x: bx, y: by + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-'font-size': 11, fill: '#64748b', style: 'user-select:none;pointer-events:none'
-});
-t.textContent = '🔒';
-lk.appendChild(t);
-g.appendChild(lk);
-}
-return g;
-}
-function makeEdgeEl(ed) {
-const g = svgEl('g', { class: 'edge' + (selected.edges.has(ed.id) ? ' selected' : ''), 'data-id': ed.id });
-const a = getNode(ed.from), b = getNode(ed.to);
-if (!a || !b) return null;
-const la = getLayer(a.layerId || 'default');
-const lb = getLayer(b.layerId || 'default');
-if ((la && !la.visible) || (lb && !lb.visible)) return null;
-const sides = autoSides(a, b);
-const s1 = (ed.fromSide && ed.fromSide !== 'auto') ? ed.fromSide : sides[0];
-const s2 = (ed.toSide && ed.toSide !== 'auto') ? ed.toSide : sides[1];
-const { slot1, total1, slot2, total2 } = getEffectivePortSlots(ed);
-const p1 = portPosWithSlot(a, s1, slot1, total1);
-const p2 = portPosWithSlot(b, s2, slot2, total2);
-const routing = ed.routing || 'orthogonal';
-const cornerRadius = ed.cornerRadius != null ? ed.cornerRadius : 12;
-const parallelOffset = getParallelOffset(ed, edges);
-let built = buildEdgePath(p1, s1, p2, s2, routing, cornerRadius, parallelOffset);
-// Avoid obstacles (chỉ với routing gấp, không áp dụng cho curve/straight)
-if ((routing === 'orthogonal' || routing === 'orthogonal_rounded') && built && built.filt && built.filt.length >= 2) {
-const obstacles = nodes.filter(n =>
-n.id !== ed.from && n.id !== ed.to &&
-n.fill !== 'transparent' &&
-(getLayer(n.layerId || 'default') || { visible: true }).visible
-);
-if (obstacles.length) {
-const padded = avoidObstacles(built.filt, obstacles, 14);
-if (padded.length !== built.filt.length) {
-// Rebuild path từ filt mới
-if (routing === 'orthogonal' || cornerRadius <= 0) {
-let dstr = 'M ' + padded[0].x + ' ' + padded[0].y;
-for (let i = 1; i < padded.length; i++) dstr += ' L ' + padded[i].x + ' ' + padded[i].y;
-built = { d: dstr, mid: polylineMidpoint(padded), filt: padded };
-} else {
-let d = 'M ' + padded[0].x + ' ' + padded[0].y;
-for (let i = 1; i < padded.length - 1; i++) {
-const prev = padded[i - 1], cur = padded[i], next = padded[i + 1];
-const dPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y);
-const dNext = Math.hypot(next.x - cur.x, next.y - cur.y);
-const r = Math.min(cornerRadius, dPrev / 2, dNext / 2);
-const t1 = dPrev > 0 ? r / dPrev : 0;
-const before = { x: cur.x - (cur.x - prev.x) * t1, y: cur.y - (cur.y - prev.y) * t1 };
-const t2 = dNext > 0 ? r / dNext : 0;
-const after = { x: cur.x + (next.x - cur.x) * t2, y: cur.y + (next.y - cur.y) * t2 };
-d += ' L ' + before.x.toFixed(2) + ' ' + before.y.toFixed(2);
-d += ' Q ' + cur.x + ' ' + cur.y + ' ' + after.x.toFixed(2) + ' ' + after.y.toFixed(2);
-}
-d += ' L ' + padded[padded.length - 1].x + ' ' + padded[padded.length - 1].y;
-built = { d: d, mid: polylineMidpoint(padded), filt: padded };
-}
-}
-}
-}  const color = ed.color || '#7c869e';
-const width = ed.width || 2;
-g.appendChild(svgEl('path', { d: built.d, class: 'hit' }));
-const lineAttrs = { d: built.d, class: 'line', stroke: color, 'stroke-width': width };
-const endStyle = ed.arrowStyle || 'solid';
-const startStyle = ed.arrowStyleStart || endStyle;
-if (ed.arrowEnd !== false) lineAttrs['marker-end'] = 'url(#' + getMarker(color, endStyle) + ')';
-if (ed.arrowStart === true) lineAttrs['marker-start'] = 'url(#' + getMarker(color, startStyle) + ')';
-const lineStyle = ed.lineStyle || (ed.dashed ? 'dashed' : 'solid');
-if (lineStyle === 'dashed') lineAttrs['stroke-dasharray'] = '8 6';
-else if (lineStyle === 'dotted') lineAttrs['stroke-dasharray'] = '2 4';
-else if (lineStyle === 'dashdot') lineAttrs['stroke-dasharray'] = '8 4 2 4';
-g.appendChild(svgEl('path', lineAttrs));
-if (ed.label) {
-const fs = clamp(ed.labelFontSize || 11.5, 5, 72);
-const weight = ed.labelBold ? 700 : 500;
-const fstyle = ed.labelItalic ? 'italic' : 'normal';
-setMeasureFont(fs, weight, fstyle);
-const tw = _mctx.measureText(ed.label).width;
-const lh = fs * 1.35;
-const pad = ed.labelBg !== false ? 5 : 2;
-const t = clamp(ed.labelT != null ? ed.labelT : 0.5, 0, 1);
-let lp = built.mid;
-if (built.filt) {
-lp = polylinePoint(built.filt, t);
-} else if (routing === 'straight') {
-lp = { x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t };
-}
-const lg = svgEl('g', { class: 'label-group' });
-if (ed.labelBg !== false) {
-lg.appendChild(svgEl('rect', {
-class: 'label-bg',
-x: lp.x - tw / 2 - pad, y: lp.y - lh / 2 - 2,
-width: tw + pad * 2, height: lh + 4, rx: 6,
-fill: darkMode ? '#1f2738' : '#fff',
-stroke: darkMode ? '#2a3145' : '#e3e7f0', 'stroke-width': 1
-}));
-}
-const tEl = svgEl('text', {
-x: lp.x, y: lp.y, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-fill: ed.labelColor || (darkMode ? '#a8b0c4' : '#475569'),
-'font-size': fs, 'font-weight': weight, 'font-style': fstyle, 'font-family': FONT
-});
-tEl.textContent = ed.label;
-lg.appendChild(tEl);
-g.appendChild(lg);
-}
-return g;
-}
-const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-function handlePos(n, h) {
-const x = n.x, y = n.y, w = n.w, hh = n.h;
-switch (h) {
-case 'nw': return { x, y };
-case 'n':  return { x: x + w / 2, y };
-case 'ne': return { x: x + w, y };
-case 'e':  return { x: x + w, y: y + hh / 2 };
-case 'se': return { x: x + w, y: y + hh };
-case 's':  return { x: x + w / 2, y: y + hh };
-case 'sw': return { x, y: y + hh };
-case 'w':  return { x, y: y + hh / 2 };
-}
-return { x, y };
-}
-function drawOverlay() {
-if (currentGuides.length) {
-currentGuides.forEach(gd => {
-if (gd.type === 'v') {
-overlayLayer.appendChild(svgEl('line', { x1: gd.x, y1: gd.y1, x2: gd.x, y2: gd.y2, class: 'guide-line', 'stroke-width': 1 / view.k }));
-} else if (gd.type === 'h') {
-overlayLayer.appendChild(svgEl('line', { x1: gd.x1, y1: gd.y, x2: gd.x2, y2: gd.y, class: 'guide-line', 'stroke-width': 1 / view.k }));
-} else if (gd.type === 'spacingH') {
-const yy = gd.y, tk = 5 / view.k;
-overlayLayer.appendChild(svgEl('line', { x1: gd.x1, y1: yy, x2: gd.x2, y2: yy, class: 'guide-line', 'stroke-width': 1.4 / view.k }));
-overlayLayer.appendChild(svgEl('line', { x1: gd.x1, y1: yy - tk, x2: gd.x1, y2: yy + tk, class: 'guide-tick' }));
-overlayLayer.appendChild(svgEl('line', { x1: gd.x2, y1: yy - tk, x2: gd.x2, y2: yy + tk, class: 'guide-tick' }));
-overlayLayer.appendChild(svgEl('text', {
-x: (gd.x1 + gd.x2) / 2, y: yy - 8 / view.k, 'text-anchor': 'middle',
-class: 'guide-spacing-label', 'font-size': 10 / view.k
-})).textContent = gd.gap + 'px';
-} else if (gd.type === 'spacingV') {
-const xx = gd.x, tk = 5 / view.k;
-overlayLayer.appendChild(svgEl('line', { x1: xx, y1: gd.y1, x2: xx, y2: gd.y2, class: 'guide-line', 'stroke-width': 1.4 / view.k }));
-overlayLayer.appendChild(svgEl('line', { x1: xx - tk, y1: gd.y1, x2: xx + tk, y2: gd.y1, class: 'guide-tick' }));
-overlayLayer.appendChild(svgEl('line', { x1: xx - tk, y1: gd.y2, x2: xx + tk, y2: gd.y2, class: 'guide-tick' }));
-overlayLayer.appendChild(svgEl('text', {
-x: xx + 8 / view.k, y: (gd.y1 + gd.y2) / 2, 'text-anchor': 'start', 'dominant-baseline': 'middle',
-class: 'guide-spacing-label', 'font-size': 10 / view.k
-})).textContent = gd.gap + 'px';
-}
-});
-}
-if (drag && drag.type === 'link') {
-const a = getNode(drag.from);
-if (a) {
-const s1 = drag.fromSide === 'auto' ? 'right' : drag.fromSide;
-const p1 = portPos(a, s1);
-const snapped = !!drag.snapPos;
-const p2 = snapped ? drag.snapPos : drag.cursor;
-const col = snapped ? '#16a34a' : '#4f46e5';
-// Vẽ path cong nhẹ cho preview
-const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
-overlayLayer.appendChild(svgEl('path', {
-d: 'M ' + p1.x + ' ' + p1.y + ' Q ' + mx + ' ' + my + ' ' + p2.x + ' ' + p2.y,
-stroke: col, 'stroke-width': 2.4, fill: 'none',
-'stroke-dasharray': '7 5', 'pointer-events': 'none',
-'stroke-linecap': 'round', opacity: .9
-}));
-// Điểm xuất phát
-overlayLayer.appendChild(svgEl('circle', {
-cx: p1.x, cy: p1.y, r: 5, fill: col, 'pointer-events': 'none'
-}));
-// Điểm kết thúc
-overlayLayer.appendChild(svgEl('circle', {
-cx: p2.x, cy: p2.y, r: snapped ? 8 : 6, fill: col, opacity: .9, 'pointer-events': 'none'
-}));
-// Halo quanh điểm kết thúc — vòng ngoài
-overlayLayer.appendChild(svgEl('circle', {
-cx: p2.x, cy: p2.y, r: snapped ? 14 : 11,
-fill: 'none', stroke: col, 'stroke-width': snapped ? 2.2 : 1.5,
-opacity: snapped ? .7 : .4, 'pointer-events': 'none'
-}));
-// Nếu đã snap, thêm 1 vòng pulse nhỏ
-if (snapped) {
-overlayLayer.appendChild(svgEl('circle', {
-cx: p2.x, cy: p2.y, r: 20,
-fill: 'none', stroke: col, 'stroke-width': 1,
-opacity: .25, 'pointer-events': 'none',
-'stroke-dasharray': '3 4'
-}));
-}
-}
-}
-if (drag && drag.type === 'rubber') {
-const r = drag.rect;
-overlayLayer.appendChild(svgEl('rect', {
-x: Math.min(r.x1, r.x2), y: Math.min(r.y1, r.y2),
-width: Math.abs(r.x2 - r.x1), height: Math.abs(r.y2 - r.y1),
-fill: 'rgba(79,70,229,.08)', stroke: '#4f46e5',
-'stroke-width': 1 / view.k, 'stroke-dasharray': (5 / view.k) + ' ' + (4 / view.k),
-'pointer-events': 'none'
-}));
-}
-if (selected.nodes.size === 1 && selected.edges.size === 0 && !drag) {
-const n = getNode([...selected.nodes][0]);
-if (n && !n.locked) {
-const s = 9 / view.k, sw = 1.6 / view.k;
-HANDLES.forEach(h => {
-const p = handlePos(n, h);
-overlayLayer.appendChild(svgEl('rect', {
-x: p.x - s / 2, y: p.y - s / 2, width: s, height: s,
-rx: 2 / view.k, class: 'handle', 'data-handle': h, 'stroke-width': sw
-}));
-});
-}
-}
-/* Tay cầm kéo dài/lệch đoạn giữa connector — cho 1 đường nối đang chọn, cho phép kéo sang
-   trái/phải/trên/dưới (tuỳ hướng đoạn giữa) để tuỳ chỉnh tuyến đi mà không cần thêm node trung gian. */
-if (selected.edges.size === 1 && selected.nodes.size === 0 && (!drag || drag.type === 'edge-bend')) {
-const ed = getEdge([...selected.edges][0]);
-if (ed) {
-const geom = computeEdgeGeom(ed);
-if (geom && geom.built && geom.built.mid) {
-const mp = geom.built.mid;
-const r = 7 / view.k, sw = 2 / view.k;
-overlayLayer.appendChild(svgEl('circle', {
-cx: mp.x, cy: mp.y, r: r + 6 / view.k, class: 'edge-bend-handle-ring'
-}));
-overlayLayer.appendChild(svgEl('circle', {
-cx: mp.x, cy: mp.y, r, class: 'edge-bend-handle', 'stroke-width': sw,
-'data-edge-bend': ed.id
-}));
-}
-}
-}
-}
-function updateGrid() {
-if (!canvasWrap || !chkGrid) return;
-const on = chkGrid.checked && view.k > 0.35;
-canvasWrap.style.backgroundImage = on ? 'radial-gradient(circle,var(--grid-dot) 1px,transparent 1px)' : 'none';
-canvasWrap.style.backgroundSize = (GRID * view.k) + 'px ' + (GRID * view.k) + 'px';
-canvasWrap.style.backgroundPosition = view.x + 'px ' + view.y + 'px';
-}
-function updateMinimapViewportOnly() {
-const vp = minimapSvg && minimapSvg.querySelector('.minimap-viewport');
-if (!vp) { drawMinimap(); return; }
-const W = minimap.clientWidth || 200, H = minimap.clientHeight || 140;
-if (!nodes.length) return;
-const b = contentBounds();
-const pad = 12;
-const s = Math.min((W - pad * 2) / Math.max(1, b.w), (H - pad * 2) / Math.max(1, b.h));
-const ox = (W - b.w * s) / 2 - b.x * s;
-const oy = (H - b.h * s) / 2 - b.y * s;
-const r = canvasWrap.getBoundingClientRect();
-const vx1 = (0 - view.x) / view.k, vy1 = (0 - view.y) / view.k;
-const vx2 = (r.width - view.x) / view.k, vy2 = (r.height - view.y) / view.k;
-vp.setAttribute('x', ox + vx1 * s);
-vp.setAttribute('y', oy + vy1 * s);
-vp.setAttribute('width', (vx2 - vx1) * s);
-vp.setAttribute('height', (vy2 - vy1) * s);
-}
-function drawMinimap() {
-if (!minimap || !minimapSvg) return;
-const W = minimap.clientWidth || 200;
-const H = minimap.clientHeight || 140;
-minimapSvg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
-minimapSvg.textContent = '';
-if (!nodes.length) {
-const t = svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': 10, fill: '#b9c2d6' });
-t.textContent = 'Chưa có nội dung';
-minimapSvg.appendChild(t);
-return;
-}
-const b = contentBounds();
-const pad = 12;
-const s = Math.min((W - pad * 2) / Math.max(1, b.w), (H - pad * 2) / Math.max(1, b.h));
-const ox = (W - b.w * s) / 2 - b.x * s;
-const oy = (H - b.h * s) / 2 - b.y * s;
-edges.forEach(e => {
-const a = getNode(e.from), c = getNode(e.to);
-if (!a || !c) return;
-minimapSvg.appendChild(svgEl('line', {
-x1: ox + (a.x + a.w / 2) * s, y1: oy + (a.y + a.h / 2) * s,
-x2: ox + (c.x + c.w / 2) * s, y2: oy + (c.y + c.h / 2) * s,
-stroke: e.color || '#7c869e', 'stroke-width': 1, opacity: .55
-}));
-});
-nodes.forEach(n => {
-// Bỏ node thuộc layer ẩn
-const l = getLayer(n.layerId || 'default');
-if (l && !l.visible) return;
-// Alpha giảm cho layer không active
-const isActiveLayer = (n.layerId || 'default') === currentLayerId;
-const layerAlpha = isActiveLayer ? 1 : 0.55;
-const isSel = selected.nodes.has(n.id);
-minimapSvg.appendChild(svgEl('rect', {
-x: ox + n.x * s, y: oy + n.y * s,
-width: Math.max(2, n.w * s), height: Math.max(2, n.h * s), rx: 1.5,
-fill: isSel ? '#4f46e5' : (n.fill === 'transparent' ? '#e3e7f0' : n.fill),
-'fill-opacity': isSel ? 1 : layerAlpha,
-stroke: isSel ? '#4f46e5' : (n.stroke || '#7c869e'), 'stroke-width': 0.8
-}));
-});
-// Vẽ group outline
-groups.forEach(g => {
-const gb = getGroupBounds(g);
-if (!gb) return;
-minimapSvg.appendChild(svgEl('rect', {
-x: ox + gb.x * s, y: oy + gb.y * s,
-width: gb.w * s, height: gb.h * s,
-rx: 4, fill: g.color || '#eef0ff', 'fill-opacity': 0.4,
-stroke: g.color || '#4f46e5', 'stroke-width': 0.9
-}));
-});
-const r = canvasWrap.getBoundingClientRect();
-const vx1 = (0 - view.x) / view.k;
-const vy1 = (0 - view.y) / view.k;
-const vx2 = (r.width - view.x) / view.k;
-const vy2 = (r.height - view.y) / view.k;
-minimapSvg.appendChild(svgEl('rect', {
-class: 'minimap-viewport',
-x: ox + vx1 * s, y: oy + vy1 * s,
-width: (vx2 - vx1) * s, height: (vy2 - vy1) * s, rx: 2
-}));
-}
-let minimapDrag = false;
-if (minimap) {
-minimap.addEventListener('pointerdown', e => {
-minimapDrag = true;
-centerFromMinimap(e);
-try { minimap.setPointerCapture(e.pointerId); } catch (_) {}
-});
-minimap.addEventListener('pointermove', e => { if (minimapDrag) centerFromMinimap(e); });
-minimap.addEventListener('pointerup', e => {
-minimapDrag = false;
-try { minimap.releasePointerCapture(e.pointerId); } catch (_) {}
-});
-}
-function centerFromMinimap(e) {
-if (!nodes.length || !minimap) return;
-const r = minimap.getBoundingClientRect();
-const mx = e.clientX - r.left, my = e.clientY - r.top;
-const W = r.width, H = r.height;
-const b = contentBounds();
-const pad = 12;
-const s = Math.min((W - pad * 2) / Math.max(1, b.w), (H - pad * 2) / Math.max(1, b.h));
-const ox = (W - b.w * s) / 2 - b.x * s;
-const oy = (H - b.h * s) / 2 - b.y * s;
-const wx = (mx - ox) / s, wy = (my - oy) / s;
-const cw = canvasWrap.clientWidth, chh = canvasWrap.clientHeight;
-view.x = cw / 2 - wx * view.k;
-view.y = chh / 2 - wy * view.k;
-render(true);
-}
-function toWorld(e) {
-const r = canvasWrap.getBoundingClientRect();
-return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k };
-}
-function centerWorld() {
-const r = canvasWrap.getBoundingClientRect();
-return { x: (r.width / 2 - view.x) / view.k, y: (r.height / 2 - view.y) / view.k };
-}
-let history = [], hIndex = -1;
-const snapshot = () => JSON.stringify({ nodes, edges, groups, layers });
-function pushHistory() {
-const s = snapshot();
-if (history[hIndex] === s) return;
-history = history.slice(0, hIndex + 1);
-history.push(s);
-if (history.length > 150) history.shift();
-hIndex = history.length - 1;
-updateUndoButtons();
-autoSave();
-}
-function applySnapshot(s) {
-const d = JSON.parse(s);
-nodes = d.nodes || [];
-edges = d.edges || [];
-groups = d.groups || [];
-layers = d.layers || [];
-selected.nodes.clear(); selected.edges.clear();
-render();
-}
-function undo() { if (hIndex > 0) { hIndex--; applySnapshot(history[hIndex]); updateUndoButtons(); } }
-function redo() { if (hIndex < history.length - 1) { hIndex++; applySnapshot(history[hIndex]); updateUndoButtons(); } }
-function updateUndoButtons() {
-const bu = $('btnUndo'), br = $('btnRedo');
-if (bu) bu.disabled = hIndex <= 0;
-if (br) br.disabled = hIndex >= history.length - 1;
-}
-function addNode(type, cx, cy, text) {
-const s = SHAPES[type] || SHAPES.rect;
-const template = getStyleTemplate();
-let W = s.w, H = s.h;
-let fill = s.fill, stroke = s.stroke;
-let textColor = '#1e2433', fontSize = 14, strokeWidth = 2;
-let bold = false, italic = false, autoFit = true;
-let hAlign = 'center', vAlign = 'middle';
-if (template) {
-fill = template.fill; stroke = template.stroke; strokeWidth = template.strokeWidth;
-textColor = template.textColor; fontSize = template.fontSize;
-bold = template.bold; italic = template.italic; autoFit = template.autoFit;
-hAlign = template.hAlign; vAlign = template.vAlign;
-if (template.srcType === type && template.w && template.h) { W = template.w; H = template.h; }
-}
-const n = {
-id: uid(), type,
-x: Math.round(cx - W / 2), y: Math.round(cy - H / 2),
-w: W, h: H,
-text: text !== undefined ? text : '',
-fill, stroke, textColor, fontSize, strokeWidth,
-bold, italic, autoFit, hAlign, vAlign, locked: false
-};
-n.layerId = currentLayerId || 'default';
-n.tags = [];
-n.groupId = null;
-if (s.capStart) n.capStart = s.capStart;
-if (s.capEnd) n.capEnd = s.capEnd;
-if (type === 'tag') n.capLinked = s.capStart === s.capEnd;
-if (snapToGrid) { n.x = Math.round(n.x / GRID) * GRID; n.y = Math.round(n.y / GRID) * GRID; }
-nodes.push(n);
-n._fresh = true;
-setTimeout(() => { n._fresh = false; }, 300);
-return n;
-}
-function addEdge(from, to, fromSide, toSide) {
-if (from === to) return;
-const dup = edges.find(e => e.from === from && e.to === to &&
-(e.fromSide || 'auto') === (fromSide || 'auto') &&
-(e.toSide || 'auto') === (toSide || 'auto'));
-if (dup) return;
-const base = Object.assign({
-lineStyle: 'solid', routing: 'orthogonal', cornerRadius: 12,
-arrowStyle: 'solid', arrowEnd: true, arrowStart: false,
-labelFontSize: 11.5, labelColor: '#475569', labelBold: false, labelItalic: false, labelBg: true
-}, lastEdgeStyle || {});
-edges.push(Object.assign({
-id: uid(), from, to,
-fromSide: fromSide || 'auto', toSide: toSide || 'auto',
-label: '', color: '#7c869e', width: 2
-}, base));
-}
-function deleteSelection() {
-if (!selected.nodes.size && !selected.edges.size) return;
-const delNodes = new Set(selected.nodes);
-edges = edges.filter(e => !delNodes.has(e.from) && !delNodes.has(e.to) && !selected.edges.has(e.id));
-nodes = nodes.filter(n => !delNodes.has(n.id));
-// Cập nhật groups: bỏ node đã xoá, xoá group rỗng
-groups.forEach(g => {
-g.memberIds = g.memberIds.filter(id => !delNodes.has(id));
-});
-groups = groups.filter(g => g.memberIds.length > 0);
-selected.nodes.clear(); selected.edges.clear();
-render(); pushHistory();
-}
-function duplicateSelection() {
-if (!selected.nodes.size) return;
-const map = new Map();
-const newIds = [];
-[...selected.nodes].forEach(id => {
-const n = getNode(id);
-if (!n) return;
-const c = JSON.parse(JSON.stringify(n));
-c.id = uid(); c.x += 32; c.y += 32;
-c.groupId = null;
-map.set(id, c.id);
-nodes.push(c); newIds.push(c.id);
-});
-edges.filter(e => map.has(e.from) && map.has(e.to)).forEach(e => {
-edges.push(Object.assign({}, e, { id: uid(), from: map.get(e.from), to: map.get(e.to) }));
-});
-selected.nodes.clear();
-newIds.forEach(i => selected.nodes.add(i));
-render(); pushHistory();
-}
-function selectAll() {
-selected.nodes.clear(); selected.edges.clear();
-nodes.forEach(n => selected.nodes.add(n.id));
-render();
-}
-function clearSelection() {
-const sel = [...selected.nodes].map(getNode).filter(Boolean);
-if (sel.length >= 1) captureStyleFrom(sel[sel.length - 1]);
-const esel = [...selected.edges].map(getEdge).filter(Boolean);
-if (esel.length >= 1) captureEdgeStyle(esel[0]);
-selected.nodes.clear(); selected.edges.clear();
-}
-function copySelection() {
-if (!selected.nodes.size && !selected.edges.size) return;
-clipboard = {
-nodes: [...selected.nodes].map(id => JSON.parse(JSON.stringify(getNode(id)))),
-edges: edges.filter(e =>
-(selected.nodes.has(e.from) && selected.nodes.has(e.to)) || selected.edges.has(e.id)
-).map(e => JSON.parse(JSON.stringify(e)))
-};
-toast('Đã sao chép', 'success');
-}
-function cutSelection() { if (selected.nodes.size || selected.edges.size) { copySelection(); deleteSelection(); } }
-function pasteClipboard() {
-if (!clipboard || (!clipboard.nodes.length && !clipboard.edges.length)) return;
-const idMap = new Map();
-const newIds = [];
-const newEdgeIds = [];
-(clipboard.nodes || []).forEach(n => {
-const c = JSON.parse(JSON.stringify(n));
-c.id = uid(); c.x += 40; c.y += 40;
-idMap.set(n.id, c.id);
-nodes.push(c); newIds.push(c.id);
-});
-(clipboard.edges || []).forEach(e => {
-const newFrom = idMap.get(e.from) || e.from;
-const newTo = idMap.get(e.to) || e.to;
-if (newFrom === e.from && newTo === e.to && !idMap.size) return;
-const ce = Object.assign({}, e, { id: uid(), from: newFrom, to: newTo });
-edges.push(ce); newEdgeIds.push(ce.id);
-});
-clipboard.nodes = (clipboard.nodes || []).map(n => { n.x += 40; n.y += 40; return n; });
-clearSelection();
-newIds.forEach(id => selected.nodes.add(id));
-newEdgeIds.forEach(id => selected.edges.add(id));
-render(); pushHistory();
-}
-function copyFormat() {
-const sel = [...selected.nodes].map(getNode).filter(Boolean);
-if (!sel.length) { toast('Chưa chọn hình', 'warning'); return; }
-const n = sel[0];
-styleClipboard = {
-fill: n.fill, stroke: n.stroke, strokeWidth: n.strokeWidth,
-textColor: n.textColor, fontSize: n.fontSize,
-bold: n.bold, italic: n.italic, autoFit: n.autoFit,
-hAlign: n.hAlign, vAlign: n.vAlign
-};
-toast('Đã sao chép định dạng', 'success');
-}
-function pasteFormat() {
-if (!styleClipboard) { toast('Chưa có định dạng', 'warning'); return; }
-if (!selected.nodes.size) { toast('Chưa chọn hình', 'warning'); return; }
-selected.nodes.forEach(id => {
-const n = getNode(id);
-if (n) Object.assign(n, JSON.parse(JSON.stringify(styleClipboard)));
-});
-render(); pushHistory();
-toast('Đã dán định dạng cho ' + selected.nodes.size + ' hình', 'success');
-}
-function bringToFront(ids) {
-const set = new Set(ids);
-const moved = nodes.filter(n => set.has(n.id));
-nodes = nodes.filter(n => !set.has(n.id)).concat(moved);
-render(); pushHistory();
-}
-function sendToBack(ids) {
-const set = new Set(ids);
-const moved = nodes.filter(n => set.has(n.id));
-nodes = moved.concat(nodes.filter(n => !set.has(n.id)));
-render(); pushHistory();
-}
-function bringForward(ids) {
-const set = new Set(ids);
-for (let i = nodes.length - 2; i >= 0; i--) {
-if (set.has(nodes[i].id) && !set.has(nodes[i+1].id)) {
-const tmp = nodes[i]; nodes[i] = nodes[i+1]; nodes[i+1] = tmp;
-}
-}
-render(); pushHistory();
-}
-function sendBackward(ids) {
-const set = new Set(ids);
-for (let i = 1; i < nodes.length; i++) {
-if (set.has(nodes[i].id) && !set.has(nodes[i-1].id)) {
-const tmp = nodes[i]; nodes[i] = nodes[i-1]; nodes[i-1] = tmp;
-}
-}
-render(); pushHistory();
-}
-function alignNodes(mode) {
-const sel = [...selected.nodes].map(getNode).filter(Boolean).filter(n => !n.locked);
-if (sel.length < 2) {
-if (sel.length === 1) toast('Cần chọn ít nhất 2 hình để căn chỉnh', 'warning');
-return;
-}
-// Dùng toạ độ đã làm tròn để tránh lệch nửa pixel khi tính biên/tâm — giúp căn chuẩn xác hơn
-let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-let sumCx = 0, sumCy = 0;
-sel.forEach(n => {
-const nx = Math.round(n.x), ny = Math.round(n.y), nw = Math.round(n.w), nh = Math.round(n.h);
-minX = Math.min(minX, nx); maxX = Math.max(maxX, nx + nw);
-minY = Math.min(minY, ny); maxY = Math.max(maxY, ny + nh);
-sumCx += nx + nw / 2; sumCy += ny + nh / 2;
-});
-const cx = Math.round(sumCx / sel.length), cy = Math.round(sumCy / sel.length);
-switch (mode) {
-case 'left': sel.forEach(n => n.x = minX); break;
-case 'hcenter': sel.forEach(n => n.x = Math.round(cx - n.w / 2)); break;
-case 'right': sel.forEach(n => n.x = Math.round(maxX - n.w)); break;
-case 'top': sel.forEach(n => n.y = minY); break;
-case 'vcenter': sel.forEach(n => n.y = Math.round(cy - n.h / 2)); break;
-case 'bottom': sel.forEach(n => n.y = Math.round(maxY - n.h)); break;
-case 'distH': {
-if (sel.length < 3) { toast('Cần ít nhất 3 hình để phân bố đều', 'warning'); return; }
-const sorted = [...sel].sort((a, b) => a.x - b.x);
-const totalW = sorted.reduce((s, n) => s + Math.round(n.w), 0);
-const gap = (maxX - minX - totalW) / (sorted.length - 1);
-let x = minX; sorted.forEach(n => { n.x = Math.round(x); x += Math.round(n.w) + gap; });
-break;
-}
-case 'distV': {
-if (sel.length < 3) { toast('Cần ít nhất 3 hình để phân bố đều', 'warning'); return; }
-const sorted = [...sel].sort((a, b) => a.y - b.y);
-const totalH = sorted.reduce((s, n) => s + Math.round(n.h), 0);
-const gap = (maxY - minY - totalH) / (sorted.length - 1);
-let y = minY; sorted.forEach(n => { n.y = Math.round(y); y += Math.round(n.h) + gap; });
-break;
-}
-}
-// Nếu bật snap lưới thì căn xong vẫn bám lưới cho chuẩn
-if (snapToGrid) sel.forEach(n => { n.x = Math.round(n.x / GRID) * GRID; n.y = Math.round(n.y / GRID) * GRID; });
-render(); pushHistory();
-}
-/* Kéo dài thêm hình theo 1 trong 4 hướng (trái/phải/trên/dưới) một lượng px do người dùng chọn,
-   trong khi vẫn giữ nguyên cạnh đối diện — dùng cho việc nới rộng hình nhanh không cần kéo chuột. */
-let lastExtendAmount = 20;
-function extendNodes(ids, dir, amt) {
-amt = Math.max(1, Number(amt) || 20);
-let changed = false;
-ids.forEach(id => {
-const n = getNode(id);
-if (!n || n.locked) return;
-if (dir === 'left') { n.x -= amt; n.w += amt; }
-else if (dir === 'right') { n.w += amt; }
-else if (dir === 'top') { n.y -= amt; n.h += amt; }
-else if (dir === 'bottom') { n.h += amt; }
-n.w = Math.max(30, Math.round(n.w));
-n.h = Math.max(24, Math.round(n.h));
-n.x = Math.round(n.x); n.y = Math.round(n.y);
-changed = true;
-});
-if (!changed) return;
-render(); pushHistory();
-}
-function applySizePreset(ids, sizeKey) {
-const factor = SIZE_PRESETS[sizeKey];
-if (!factor) return;
-ids.forEach(id => {
-const n = getNode(id);
-if (!n || n.locked) return;
-const base = SHAPES[n.type] || SHAPES.rect;
-n.w = Math.round(base.w * factor);
-n.h = Math.round(base.h * factor);
-});
-render(); pushHistory();
-toast('Kích thước · ' + sizeKey, 'success');
-}
-function applyFontPreset(ids, sizeKey) {
-const fs = FONT_PRESETS[sizeKey];
-if (!fs) return;
-ids.forEach(id => {
-const n = getNode(id);
-if (n) { n.fontSize = fs; n.autoFit = true; }
-});
-render(); pushHistory();
-}
-function computeGuides(draggedNodes) {
-const threshold = 6;
-const spacingThreshold = 8;
-const draggedIds = new Set(draggedNodes.map(n => n.id));
-const others = nodes.filter(n => !draggedIds.has(n.id));
-const guides = [];
-const seenV = new Set(), seenH = new Set();
-for (const dn of draggedNodes) {
-const dnLeft = dn.x, dnCx = dn.x + dn.w / 2, dnRight = dn.x + dn.w;
-const dnTop = dn.y, dnCy = dn.y + dn.h / 2, dnBottom = dn.y + dn.h;
-for (const o of others) {
-const oLeft = o.x, oCx = o.x + o.w / 2, oRight = o.x + o.w;
-const oTop = o.y, oCy = o.y + o.h / 2, oBottom = o.y + o.h;
-[[dnLeft, oLeft], [dnCx, oCx], [dnRight, oRight]].forEach(pair => {
-const dv = pair[0], ov = pair[1];
-if (Math.abs(dv - ov) < threshold && !seenV.has(ov)) {
-seenV.add(ov);
-guides.push({ type: 'v', x: ov, y1: Math.min(dnTop, oTop) - 20, y2: Math.max(dnBottom, oBottom) + 20 });
-}
-});
-[[dnTop, oTop], [dnCy, oCy], [dnBottom, oBottom]].forEach(pair => {
-const dv = pair[0], ov = pair[1];
-if (Math.abs(dv - ov) < threshold && !seenH.has(ov)) {
-seenH.add(ov);
-guides.push({ type: 'h', y: ov, x1: Math.min(dnLeft, oLeft) - 20, x2: Math.max(dnRight, oRight) + 20 });
-}
-});
-}
-/* Đường gióng khoảng cách đều (spacing) — phát hiện khi hình đang kéo nằm giữa 2 hình khác
-   trên cùng hàng/cột với khoảng cách 2 bên gần bằng nhau, giúp căn khoảng cách đều nhanh chóng
-   giống Figma/Sketch. Chỉ hiển thị gợi ý, không tự snap để tránh giật hình ngoài ý muốn. */
-const rowMates = others.filter(o => Math.min(o.y + o.h, dnBottom) - Math.max(o.y, dnTop) > 4);
-let leftN = null, rightN = null;
-rowMates.forEach(o => {
-if (o.x + o.w <= dnLeft + 0.5 && (!leftN || o.x + o.w > leftN.x + leftN.w)) leftN = o;
-if (o.x >= dnRight - 0.5 && (!rightN || o.x < rightN.x)) rightN = o;
-});
-if (leftN && rightN) {
-const gapL = dnLeft - (leftN.x + leftN.w);
-const gapR = rightN.x - dnRight;
-if (gapL >= 0 && gapR >= 0 && Math.abs(gapL - gapR) < spacingThreshold) {
-const midY = Math.max(Math.min(leftN.y + leftN.h, dnBottom, rightN.y + rightN.h) - Math.max(leftN.y, dnTop, rightN.y), 0) > 0
-? (Math.max(leftN.y, dnTop, rightN.y) + Math.min(leftN.y + leftN.h, dnBottom, rightN.y + rightN.h)) / 2 : dnCy;
-guides.push({ type: 'spacingH', y: midY, x1: leftN.x + leftN.w, x2: dnLeft, gap: Math.round(gapL) });
-guides.push({ type: 'spacingH', y: midY, x1: dnRight, x2: rightN.x, gap: Math.round(gapR) });
-}
-}
-const colMates = others.filter(o => Math.min(o.x + o.w, dnRight) - Math.max(o.x, dnLeft) > 4);
-let topN = null, botN = null;
-colMates.forEach(o => {
-if (o.y + o.h <= dnTop + 0.5 && (!topN || o.y + o.h > topN.y + topN.h)) topN = o;
-if (o.y >= dnBottom - 0.5 && (!botN || o.y < botN.y)) botN = o;
-});
-if (topN && botN) {
-const gapT = dnTop - (topN.y + topN.h);
-const gapB = botN.y - dnBottom;
-if (gapT >= 0 && gapB >= 0 && Math.abs(gapT - gapB) < spacingThreshold) {
-const midX = Math.max(Math.min(topN.x + topN.w, dnRight, botN.x + botN.w) - Math.max(topN.x, dnLeft, botN.x), 0) > 0
-? (Math.max(topN.x, dnLeft, botN.x) + Math.min(topN.x + topN.w, dnRight, botN.x + botN.w)) / 2 : dnCx;
-guides.push({ type: 'spacingV', x: midX, y1: topN.y + topN.h, y2: dnTop, gap: Math.round(gapT) });
-guides.push({ type: 'spacingV', x: midX, y1: dnBottom, y2: botN.y, gap: Math.round(gapB) });
-}
-}
-}
-return guides;
-}
-function autoLayoutHierarchical() {
-if (nodes.length === 0) { toast('Không có hình để sắp xếp', 'warning'); return; }
-const outgoing = new Map(), incoming = new Map();
-nodes.forEach(n => { outgoing.set(n.id, []); incoming.set(n.id, []); });
-edges.forEach(e => {
-if (outgoing.has(e.from) && incoming.has(e.to)) {
-outgoing.get(e.from).push(e.to);
-incoming.get(e.to).push(e.from);
-}
-});
-let roots = nodes.filter(n => incoming.get(n.id).length === 0);
-if (!roots.length) roots = [nodes[0]];
-const layer = new Map();
-const visited = new Set();
-const queue = [];
-roots.forEach(r => { layer.set(r.id, 0); queue.push(r.id); });
-let safety = 0;
-while (queue.length && safety++ < nodes.length * 20) {
-const id = queue.shift();
-if (visited.has(id)) continue;
-visited.add(id);
-const l = layer.get(id);
-const outs = outgoing.get(id) || [];
-for (const to of outs) {
-if (!layer.has(to) || layer.get(to) < l + 1) { layer.set(to, l + 1); queue.push(to); }
-}
-}
-let maxL = 0;
-layer.forEach(v => { if (v > maxL) maxL = v; });
-nodes.forEach(n => { if (!layer.has(n.id)) layer.set(n.id, maxL + 1); });
-const byLayer = new Map();
-nodes.forEach(n => {
-const l = layer.get(n.id);
-if (!byLayer.has(l)) byLayer.set(l, []);
-byLayer.get(l).push(n);
-});
-const sortedKeys = [...byLayer.keys()].sort((a, b) => a - b);
-sortedKeys.forEach(k => byLayer.get(k).sort((a, b) => a.x - b.x));
-const colGap = 40, rowGap = 40;
-let anchorX = 0;
-nodes.forEach(n => { anchorX += n.x + n.w / 2; });
-anchorX = anchorX / nodes.length || 0;
-let curY = 0;
-sortedKeys.forEach(k => {
-const arr = byLayer.get(k);
-const maxH = Math.max.apply(null, arr.map(n => n.h));
-const totalW = arr.reduce((s, n) => s + n.w, 0) + (arr.length - 1) * colGap;
-let curX = anchorX - totalW / 2;
-arr.forEach(n => {
-n.x = Math.round(curX);
-n.y = Math.round(curY + (maxH - n.h) / 2);
-curX += n.w + colGap;
-});
-curY += maxH + rowGap;
-});
-render(); pushHistory();
-setTimeout(fitView, 60);
-toast('Đã sắp xếp theo cấu trúc', 'success');
-}
-function autoLayoutGrid() {
-if (!nodes.length) return;
-const cols = Math.ceil(Math.sqrt(nodes.length));
-const colGap = 40, rowGap = 40;
-let maxW = 0, maxH = 0;
-nodes.forEach(n => { maxW = Math.max(maxW, n.w); maxH = Math.max(maxH, n.h); });
-nodes.forEach((n, i) => {
-const c = i % cols, r = Math.floor(i / cols);
-n.x = c * (maxW + colGap);
-n.y = r * (maxH + rowGap);
-});
-render(); pushHistory();
-setTimeout(fitView, 60);
-toast('Đã xếp dạng lưới', 'success');
-}
+(function (global) {
+  'use strict';
+
+  var Fwrt = (global.Fwrt = global.Fwrt || {});
+  var Store = Fwrt.Store;
+  var Shapes = Fwrt.Shapes;
+  var $ = Store.$;
+  var svgEl = Store.svgEl;
+  var clamp = Store.clamp;
+
+  /* ---------- Edge Routing & Geometry ---------- */
+  function buildOrthogonalPolyline(p1, s1, p2, s2, offset) {
+    offset = offset || 0;
+    var gap = Math.max(22, Math.min(34, 8 + Math.abs(offset) * 0.25));
+    var e1 = Shapes.shiftPt(p1, s1, gap);
+    var e2 = Shapes.shiftPt(p2, s2, gap);
+    var h1 = s1 === 'left' || s1 === 'right';
+    var h2 = s2 === 'left' || s2 === 'right';
+    var pts = [p1, e1];
+    if (h1 && h2) {
+      var mx = (e1.x + e2.x) / 2 + offset;
+      pts.push({ x: mx, y: e1.y }, { x: mx, y: e2.y });
+    } else if (!h1 && !h2) {
+      var my = (e1.y + e2.y) / 2 + offset;
+      pts.push({ x: e1.x, y: my }, { x: e2.x, y: my });
+    } else if (h1) {
+      pts.push({ x: e2.x + offset, y: e1.y });
+    } else {
+      pts.push({ x: e1.x, y: e2.y + offset });
+    }
+    pts.push(e2, p2);
+    var filt = [pts[0]];
+    for (var i = 1; i < pts.length; i++) {
+      var l = filt[filt.length - 1];
+      if (Math.abs(pts[i].x - l.x) > 0.5 || Math.abs(pts[i].y - l.y) > 0.5) filt.push(pts[i]);
+    }
+    return filt;
+  }
+
+  function segmentIntersectsRect(x1, y1, x2, y2, rect) {
+    var minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+    var minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+    return !(maxX < rect.x || minX > rect.x + rect.w || maxY < rect.y || minY > rect.y + rect.h);
+  }
+
+  function avoidObstacles(filt, obstacles, padding) {
+    if (!filt || filt.length < 2 || !obstacles || !obstacles.length) return filt;
+    padding = padding || 14;
+    var out = [filt[0]];
+    for (var i = 0; i < filt.length - 1; i++) {
+      var pA = filt[i], pB = filt[i + 1];
+      var hitObs = null;
+      for (var oi = 0; oi < obstacles.length; oi++) {
+        var obs = obstacles[oi];
+        var box = { x: obs.x - padding, y: obs.y - padding, w: obs.w + padding * 2, h: obs.h + padding * 2 };
+        if (segmentIntersectsRect(pA.x, pA.y, pB.x, pB.y, box)) {
+          hitObs = box;
+          break;
+        }
+      }
+      if (hitObs) {
+        var isHoriz = Math.abs(pA.y - pB.y) < 1;
+        var isVert = Math.abs(pA.x - pB.x) < 1;
+        if (isHoriz) {
+          var goUp = Math.abs(pA.y - hitObs.y) <= Math.abs(hitObs.y + hitObs.h - pA.y);
+          var detY = goUp ? hitObs.y : hitObs.y + hitObs.h;
+          out.push({ x: pA.x, y: detY }, { x: pB.x, y: detY });
+        } else if (isVert) {
+          var goLeft = Math.abs(pA.x - hitObs.x) <= Math.abs(hitObs.x + hitObs.w - pA.x);
+          var detX = goLeft ? hitObs.x : hitObs.x + hitObs.w;
+          out.push({ x: detX, y: pA.y }, { x: detX, y: pB.y });
+        }
+      }
+      out.push(pB);
+    }
+    var cleaned = [out[0]];
+    for (var j = 1; j < out.length; j++) {
+      var last = cleaned[cleaned.length - 1];
+      if (Math.hypot(out[j].x - last.x, out[j].y - last.y) > 0.5) cleaned.push(out[j]);
+    }
+    return cleaned;
+  }
+
+  function polylinePoint(filt, ratio) {
+    if (!filt || !filt.length) return { x: 0, y: 0 };
+    if (filt.length === 1) return filt[0];
+    var total = 0;
+    var segs = [];
+    for (var i = 0; i < filt.length - 1; i++) {
+      var len = Math.hypot(filt[i + 1].x - filt[i].x, filt[i + 1].y - filt[i].y);
+      segs.push(len);
+      total += len;
+    }
+    if (total <= 0) return filt[0];
+    var target = total * clamp(ratio, 0, 1);
+    var acc = 0;
+    for (var j = 0; j < segs.length; j++) {
+      if (acc + segs[j] >= target || j === segs.length - 1) {
+        var frac = segs[j] > 0 ? (target - acc) / segs[j] : 0;
+        return {
+          x: filt[j].x + (filt[j + 1].x - filt[j].x) * frac,
+          y: filt[j].y + (filt[j + 1].y - filt[j].y) * frac
+        };
+      }
+      acc += segs[j];
+    }
+    return filt[filt.length - 1];
+  }
+
+  function polylineMidpoint(filt) {
+    return polylinePoint(filt, 0.5);
+  }
+
+  function cubicBezierPoint(p0, p1, p2, p3, t) {
+    t = clamp(t, 0, 1);
+    var mt = 1 - t;
+    return {
+      x: mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
+      y: mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y
+    };
+  }
+
+  function buildOrthoPathWithJumps(filt, cornerRadius, jumpCrossings, enableRounding) {
+    if (!filt || filt.length < 2) return '';
+    if (!enableRounding || cornerRadius <= 0 || filt.length < 3) {
+      var d = 'M ' + filt[0].x.toFixed(2) + ' ' + filt[0].y.toFixed(2);
+      for (var i = 0; i < filt.length - 1; i++) {
+        var a = filt[i], b = filt[i + 1];
+        var hits = jumpCrossings && jumpCrossings.get(i);
+        if (hits && hits.length && Math.abs(a.y - b.y) < 0.8) {
+          var dir = b.x >= a.x ? 1 : -1;
+          hits.sort(function (u, v) { return dir > 0 ? u - v : v - u; });
+          var jr = 5;
+          hits.forEach(function (jx) {
+            if (Math.abs(jx - a.x) > jr + 4 && Math.abs(b.x - jx) > jr + 4) {
+              d += ' L ' + (jx - dir * jr).toFixed(2) + ' ' + a.y.toFixed(2);
+              d += ' A ' + jr + ' ' + jr + ' 0 0 ' + (dir > 0 ? 1 : 0) + ' ' + (jx + dir * jr).toFixed(2) + ' ' + a.y.toFixed(2);
+            }
+          });
+        }
+        d += ' L ' + b.x.toFixed(2) + ' ' + b.y.toFixed(2);
+      }
+      return d;
+    }
+
+    var rd = 'M ' + filt[0].x.toFixed(2) + ' ' + filt[0].y.toFixed(2);
+    for (var j = 1; j < filt.length - 1; j++) {
+      var prev = filt[j - 1], cur = filt[j], next = filt[j + 1];
+      var dPrev = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+      var dNext = Math.hypot(next.x - cur.x, next.y - cur.y);
+      var r = Math.min(cornerRadius, dPrev / 2, dNext / 2);
+      var t1 = dPrev > 0 ? r / dPrev : 0;
+      var before = { x: cur.x - (cur.x - prev.x) * t1, y: cur.y - (cur.y - prev.y) * t1 };
+      var t2 = dNext > 0 ? r / dNext : 0;
+      var after = { x: cur.x + (next.x - cur.x) * t2, y: cur.y + (next.y - cur.y) * t2 };
+      rd += ' L ' + before.x.toFixed(2) + ' ' + before.y.toFixed(2);
+      rd += ' Q ' + cur.x.toFixed(2) + ' ' + cur.y.toFixed(2) + ' ' + after.x.toFixed(2) + ' ' + after.y.toFixed(2);
+    }
+    rd += ' L ' + filt[filt.length - 1].x.toFixed(2) + ' ' + filt[filt.length - 1].y.toFixed(2);
+    return rd;
+  }
+
+  function buildEdgePath(p1, s1, p2, s2, routing, cornerRadius, offset) {
+    cornerRadius = cornerRadius || 0;
+    offset = offset || 0;
+    if (routing === 'straight') {
+      var dx = p2.x - p1.x, dy = p2.y - p1.y;
+      var L = Math.hypot(dx, dy) || 1;
+      var nx = (-dy / L) * offset * 0.5, ny = (dx / L) * offset * 0.5;
+      var sp1 = { x: p1.x + nx, y: p1.y + ny };
+      var sp2 = { x: p2.x + nx, y: p2.y + ny };
+      return {
+        d: 'M ' + sp1.x.toFixed(2) + ' ' + sp1.y.toFixed(2) + ' L ' + sp2.x.toFixed(2) + ' ' + sp2.y.toFixed(2),
+        mid: { x: (sp1.x + sp2.x) / 2, y: (sp1.y + sp2.y) / 2 },
+        p1: sp1, p2: sp2
+      };
+    }
+    if (routing === 'orthogonal' || routing === 'orthogonal_rounded') {
+      var filt = buildOrthogonalPolyline(p1, s1, p2, s2, offset);
+      var mid = polylineMidpoint(filt);
+      var d = buildOrthoPathWithJumps(filt, cornerRadius, null, routing === 'orthogonal_rounded');
+      return { d: d, mid: mid, filt: filt };
+    }
+
+    var cdx = p2.x - p1.x, cdy = p2.y - p1.y;
+    var dist = Math.hypot(cdx, cdy);
+    var h1 = s1 === 'left' || s1 === 'right';
+    var h2 = s2 === 'left' || s2 === 'right';
+    var d1, d2;
+    if (h1 && h2) {
+      d1 = Math.max(36, Math.abs(cdx) * 0.5);
+      d2 = Math.max(36, Math.abs(cdx) * 0.5);
+    } else if (!h1 && !h2) {
+      d1 = Math.max(36, Math.abs(cdy) * 0.5);
+      d2 = Math.max(36, Math.abs(cdy) * 0.5);
+    } else {
+      d1 = Math.max(36, Math.min(dist * 0.5, (h1 ? Math.abs(cdx) : Math.abs(cdy)) + 30));
+      d2 = Math.max(36, Math.min(dist * 0.5, (h2 ? Math.abs(cdx) : Math.abs(cdy)) + 30));
+    }
+    d1 = Math.min(d1, 200);
+    d2 = Math.min(d2, 200);
+    var c1Base = Shapes.shiftPt(p1, s1, d1);
+    var c2Base = Shapes.shiftPt(p2, s2, d2);
+    var cL = dist || 1;
+    var cnx = (-cdy / cL) * offset * 0.65, cny = (cdx / cL) * offset * 0.65;
+    var c1 = { x: c1Base.x + cnx, y: c1Base.y + cny };
+    var c2 = { x: c2Base.x + cnx, y: c2Base.y + cny };
+    return {
+      d: 'M ' + p1.x.toFixed(2) + ' ' + p1.y.toFixed(2) +
+        ' C ' + c1.x.toFixed(2) + ' ' + c1.y.toFixed(2) + ' ' + c2.x.toFixed(2) + ' ' + c2.y.toFixed(2) + ' ' + p2.x.toFixed(2) + ' ' + p2.y.toFixed(2),
+      mid: cubicBezierPoint(p1, c1, c2, p2, 0.5),
+      curve: { p1: p1, c1: c1, c2: c2, p2: p2 }
+    };
+  }
+
+  function resolveEdgeGeometry(ed, nodeMap, nodeList, edgeList, portData, visibleLayers) {
+    var a = nodeMap.get(ed.from), b = nodeMap.get(ed.to);
+    if (!a || !b) return null;
+    if (visibleLayers) {
+      if (!visibleLayers.has(a.layerId || 'default') || !visibleLayers.has(b.layerId || 'default')) return null;
+    }
+    var sides = Shapes.autoSides(a, b);
+    var s1 = (ed.fromSide && ed.fromSide !== 'auto') ? ed.fromSide : sides[0];
+    var s2 = (ed.toSide && ed.toSide !== 'auto') ? ed.toSide : sides[1];
+    var slots = Shapes.getEffectivePortSlots(ed, portData);
+    var p1 = Shapes.portPosWithSlot(a, s1, slots.slot1, slots.total1);
+    var p2 = Shapes.portPosWithSlot(b, s2, slots.slot2, slots.total2);
+    var routing = ed.routing || 'orthogonal';
+    var cornerRadius = ed.cornerRadius != null ? ed.cornerRadius : 12;
+    var parallelOffset = Shapes.getParallelOffset(ed, edgeList);
+    var built = buildEdgePath(p1, s1, p2, s2, routing, cornerRadius, parallelOffset);
+
+    if ((routing === 'orthogonal' || routing === 'orthogonal_rounded') && built.filt && built.filt.length >= 2) {
+      var obstacles = nodeList.filter(function (n) {
+        if (n.id === ed.from || n.id === ed.to) return false;
+        if (n.fill === 'transparent') return false;
+        return !visibleLayers || visibleLayers.has(n.layerId || 'default');
+      });
+      if (obstacles.length) {
+        var padded = avoidObstacles(built.filt, obstacles, 14);
+        if (padded.length !== built.filt.length) {
+          built = {
+            d: buildOrthoPathWithJumps(padded, cornerRadius, null, routing === 'orthogonal_rounded'),
+            mid: polylineMidpoint(padded),
+            filt: padded
+          };
+        }
+      }
+    }
+    return { built: built, p1: p1, p2: p2, s1: s1, s2: s2, routing: routing, cornerRadius: cornerRadius };
+  }
+
+  function computeEdgeGeom(ed) {
+    var st = Store.state;
+    var nodeMap = new Map(st.nodes.map(function (n) { return [n.id, n]; }));
+    var a = nodeMap.get(ed.from), b = nodeMap.get(ed.to);
+    if (!a || !b) return null;
+    var sides = Shapes.autoSides(a, b);
+    var s1 = (ed.fromSide && ed.fromSide !== 'auto') ? ed.fromSide : sides[0];
+    var s2 = (ed.toSide && ed.toSide !== 'auto') ? ed.toSide : sides[1];
+    var p1 = Shapes.portPos(a, s1), p2 = Shapes.portPos(b, s2);
+    var routing = ed.routing || 'orthogonal';
+    var built = buildEdgePath(p1, s1, p2, s2, routing, ed.cornerRadius != null ? ed.cornerRadius : 12, Shapes.getParallelOffset(ed, st.edges));
+    return { p1: p1, p2: p2, s1: s1, s2: s2, built: built, routing: routing };
+  }
+
+  /* ---------- Shared Model-to-SVG Scene Renderer ---------- */
+  function buildGroupSvgEl(g, nodeMap, visibleLayers, interactive) {
+    var members = (g.memberIds || []).map(function (id) { return nodeMap.get(id); }).filter(function (n) {
+      if (!n) return false;
+      return !visibleLayers || visibleLayers.has(n.layerId || 'default');
+    });
+    if (!members.length) return null;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    members.forEach(function (n) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    });
+    var pad = 16;
+    var gx = minX - pad, gy = minY - pad - 18, gw = (maxX - minX) + pad * 2, gh = (maxY - minY) + pad * 2 + 18;
+    var grp = svgEl('g', { class: interactive ? 'group-frame' : 'export-group-frame', 'data-gid': g.id });
+    var col = g.color || '#6366f1';
+    grp.appendChild(svgEl('rect', {
+      x: gx, y: gy, width: gw, height: gh, rx: 12,
+      fill: col, 'fill-opacity': 0.06,
+      stroke: col, 'stroke-width': 1.5, 'stroke-dasharray': '6 4', 'stroke-opacity': 0.72
+    }));
+    var lbl = svgEl('text', {
+      x: gx + 12, y: gy + 14,
+      fill: col, 'font-size': 11, 'font-weight': 700, 'font-family': Store.FONT
+    });
+    lbl.textContent = g.name || 'Nhóm';
+    grp.appendChild(lbl);
+    return grp;
+  }
+
+  function buildNodeSvgEl(n, opts) {
+    var st = Store.state;
+    var layerLocked = !!(opts.lockedLayers && opts.lockedLayers.has(n.layerId || 'default'));
+    var cls = 'node';
+    if (opts.interactive) {
+      if (st.selected.nodes.has(n.id)) cls += ' selected';
+      if (n.locked || layerLocked) cls += ' locked';
+      if (n.sticky) cls += ' sticky';
+      if (st.searchHighlightIds.has(n.id)) cls += ' search-hit';
+    }
+    var g = svgEl('g', { class: cls, 'data-id': n.id });
+
+    if (opts.interactive && st.linkTargetId === n.id) {
+      var hp = Shapes.shapePaths(n.type, n.x - 5, n.y - 5, n.w + 10, n.h + 10, n)[0];
+      g.appendChild(svgEl('path', { d: hp, class: 'target-highlight' }));
+    }
+
+    var paths = Shapes.shapePaths(n.type, n.x, n.y, n.w, n.h, n);
+    paths.forEach(function (d, i) {
+      g.appendChild(svgEl('path', {
+        d: d,
+        class: i === 0 ? 'node-shape' : '',
+        fill: i === 0 ? n.fill : 'none',
+        stroke: n.stroke,
+        'stroke-width': n.strokeWidth || 2,
+        'stroke-linejoin': 'round',
+        'stroke-linecap': 'round'
+      }));
+    });
+
+    if (opts.interactive && st.selected.nodes.has(n.id)) {
+      var b = Shapes.shapePaths(n.type, n.x - 3, n.y - 3, n.w + 6, n.h + 6, n)[0];
+      g.appendChild(svgEl('path', { d: b, class: 'sel-outline' }));
+    }
+
+    var layout = Shapes.computeTextLayout(n);
+    if (layout) {
+      var fs = layout.fs, lines = layout.lines, weight = layout.weight, fstyle = layout.fstyle, lineH = layout.lineH;
+      var totalH = (lines.length - 1) * lineH;
+      var vAlign = n.vAlign || 'middle';
+      var startY = n.y + n.h / 2 - totalH / 2;
+      if (vAlign === 'top') startY = n.y + 8 + fs * 0.5;
+      else if (vAlign === 'bottom') startY = n.y + n.h - 8 - totalH - fs * 0.5;
+
+      var hAlign = n.hAlign || 'center';
+      var pad = Shapes.shapeInnerPad(n.type, n.w, n.h, n);
+      var tx = n.x + n.w / 2, anchor = 'middle';
+      if (hAlign === 'left') { tx = n.x + pad; anchor = 'start'; }
+      else if (hAlign === 'right') { tx = n.x + n.w - pad; anchor = 'end'; }
+
+      var t = svgEl('text', {
+        x: tx, y: startY,
+        'text-anchor': anchor, 'dominant-baseline': 'middle',
+        'font-size': fs, 'font-family': Store.FONT,
+        'font-weight': weight, 'font-style': fstyle || 'normal',
+        fill: n.textColor || '#1e2433',
+        style: 'pointer-events:none;user-select:none'
+      });
+      lines.forEach(function (ln, i) {
+        var ts = svgEl('tspan', { x: tx, dy: i === 0 ? 0 : lineH });
+        ts.textContent = ln;
+        t.appendChild(ts);
+      });
+      g.appendChild(t);
+    }
+
+    if (opts.interactive && (n.locked || layerLocked)) {
+      var lk = svgEl('text', { x: n.x + n.w - 10, y: n.y + 12, 'font-size': 10, opacity: 0.65, style: 'pointer-events:none' });
+      lk.textContent = '🔒';
+      g.appendChild(lk);
+    }
+    if (opts.interactive && n.tags && n.tags.length) {
+      var tg = svgEl('text', { x: n.x + 6, y: n.y - 6, 'font-size': 10, fill: '#6366f1', 'font-weight': 600, style: 'pointer-events:none' });
+      tg.textContent = '#' + n.tags.slice(0, 2).join(' #') + (n.tags.length > 2 ? '…' : '');
+      g.appendChild(tg);
+    }
+    return g;
+  }
+
+  function buildEdgeSvgEl(ed, geom, jumpCrossings, opts) {
+    var st = Store.state;
+    var built = geom.built;
+    var dStr = built.filt
+      ? buildOrthoPathWithJumps(built.filt, geom.cornerRadius, jumpCrossings, geom.routing === 'orthogonal_rounded')
+      : built.d;
+
+    var g = svgEl('g', {
+      class: 'edge' + (opts.interactive && st.selected.edges.has(ed.id) ? ' selected' : ''),
+      'data-id': ed.id
+    });
+    var color = ed.color || '#7c869e';
+    var width = ed.width || 2;
+    if (opts.interactive) g.appendChild(svgEl('path', { d: dStr, class: 'hit' }));
+
+    var lineAttrs = {
+      d: dStr,
+      class: 'line',
+      fill: 'none',
+      stroke: color,
+      'stroke-width': width,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    };
+    var endStyle = ed.arrowStyle || 'solid';
+    var startStyle = ed.arrowStyleStart || endStyle;
+    if (ed.arrowEnd !== false) {
+      lineAttrs['marker-end'] = 'url(#' + Shapes.getMarker(color, endStyle, opts.defsEl, opts.markerCache) + ')';
+    }
+    if (ed.arrowStart === true) {
+      lineAttrs['marker-start'] = 'url(#' + Shapes.getMarker(color, startStyle, opts.defsEl, opts.markerCache) + ')';
+    }
+    var lineStyle = ed.lineStyle || (ed.dashed ? 'dashed' : 'solid');
+    if (lineStyle === 'dashed') lineAttrs['stroke-dasharray'] = '8 6';
+    else if (lineStyle === 'dotted') lineAttrs['stroke-dasharray'] = '2 4';
+    else if (lineStyle === 'dashdot') lineAttrs['stroke-dasharray'] = '8 4 2 4';
+    g.appendChild(svgEl('path', lineAttrs));
+
+    if (ed.label) {
+      var fs = clamp(ed.labelFontSize || 11.5, Store.MIN_FONT, Store.MAX_FONT);
+      var weight = ed.labelBold ? 700 : 500;
+      var fstyle = ed.labelItalic ? 'italic' : 'normal';
+      Shapes.setMeasureFont(fs, weight, fstyle);
+      var tw = Shapes.measureTextWidth(ed.label);
+      var lh = fs * 1.35;
+      var pad = ed.labelBg !== false ? 5 : 2;
+      var t = clamp(ed.labelT != null ? ed.labelT : 0.5, 0.05, 0.95);
+      var lp = built.mid;
+      if (built.filt) lp = polylinePoint(built.filt, t);
+      else if (built.curve) lp = cubicBezierPoint(built.curve.p1, built.curve.c1, built.curve.c2, built.curve.p2, t);
+      else if (built.p1 && built.p2) lp = { x: built.p1.x + (built.p2.x - built.p1.x) * t, y: built.p1.y + (built.p2.y - built.p1.y) * t };
+
+      var lg = svgEl('g', { class: 'label-group' });
+      var isDark = !!opts.isDark;
+      if (ed.labelBg !== false) {
+        lg.appendChild(svgEl('rect', {
+          class: 'label-bg',
+          x: lp.x - tw / 2 - pad, y: lp.y - lh / 2 - 2,
+          width: tw + pad * 2, height: lh + 4, rx: 6,
+          fill: isDark ? '#1f2738' : '#ffffff',
+          stroke: isDark ? '#2a3145' : '#e3e7f0',
+          'stroke-width': 1
+        }));
+      }
+      var defaultLabelColor = isDark ? '#e2e8f0' : '#475569';
+      var lblFill = ed.labelColor || defaultLabelColor;
+      if (!isDark && lblFill.toLowerCase() === '#ffffff' && ed.labelBg !== false) lblFill = '#475569';
+      var tEl = svgEl('text', {
+        x: lp.x, y: lp.y, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
+        fill: lblFill, 'font-size': fs, 'font-weight': weight, 'font-style': fstyle, 'font-family': Store.FONT
+      });
+      tEl.textContent = ed.label;
+      lg.appendChild(tEl);
+      g.appendChild(lg);
+    }
+    return g;
+  }
+
+  function renderSceneToLayers(opts) {
+    var nodeList = opts.nodeList || [];
+    var edgeList = opts.edgeList || [];
+    var groupList = opts.groupList || [];
+    var layersList = opts.layersList || Store.defaultLayers();
+
+    var visibleLayers = new Set();
+    var lockedLayers = new Set();
+    layersList.forEach(function (l) {
+      if (l.visible !== false) visibleLayers.add(l.id);
+      if (l.locked) lockedLayers.add(l.id);
+    });
+
+    var nodeMap = new Map();
+    nodeList.forEach(function (n) { nodeMap.set(n.id, n); });
+    var portData = Shapes.precomputePorts(edgeList, nodeMap);
+
+    opts.groupsLayer.textContent = '';
+    opts.edgesLayer.textContent = '';
+    opts.nodesLayer.textContent = '';
+
+    groupList.forEach(function (gr) {
+      var gel = buildGroupSvgEl(gr, nodeMap, visibleLayers, opts.interactive);
+      if (gel) opts.groupsLayer.appendChild(gel);
+    });
+
+    // Compute geometries & collect vertical orthogonal segments for line-jump arcs
+    var edgeGeoms = [];
+    var vertSegs = [];
+    edgeList.forEach(function (ed) {
+      var geom = resolveEdgeGeometry(ed, nodeMap, nodeList, edgeList, portData, visibleLayers);
+      if (!geom) return;
+      if (opts.cull && opts.isInViewport) {
+        var a = nodeMap.get(ed.from), b = nodeMap.get(ed.to);
+        if (a && b && !opts.isInViewport(a) && !opts.isInViewport(b)) return;
+      }
+      edgeGeoms.push({ ed: ed, geom: geom });
+      if (opts.lineJumps && geom.built.filt && geom.routing === 'orthogonal') {
+        var f = geom.built.filt;
+        for (var i = 0; i < f.length - 1; i++) {
+          if (Math.abs(f[i].x - f[i + 1].x) < 0.8 && Math.abs(f[i].y - f[i + 1].y) > 4) {
+            vertSegs.push({
+              edId: ed.id, x: f[i].x,
+              y1: Math.min(f[i].y, f[i + 1].y),
+              y2: Math.max(f[i].y, f[i + 1].y)
+            });
+          }
+        }
+      }
+    });
+
+    edgeGeoms.forEach(function (item) {
+      var ed = item.ed, geom = item.geom;
+      var jumps = null;
+      if (opts.lineJumps && geom.built.filt && geom.routing === 'orthogonal' && vertSegs.length) {
+        jumps = new Map();
+        var flt = geom.built.filt;
+        for (var i = 0; i < flt.length - 1; i++) {
+          if (Math.abs(flt[i].y - flt[i + 1].y) < 0.8) {
+            var y = flt[i].y;
+            var hx1 = Math.min(flt[i].x, flt[i + 1].x);
+            var hx2 = Math.max(flt[i].x, flt[i + 1].x);
+            for (var vi = 0; vi < vertSegs.length; vi++) {
+              var vs = vertSegs[vi];
+              if (vs.edId === ed.id) continue;
+              if (vs.x > hx1 + 6 && vs.x < hx2 - 6 && y > vs.y1 + 6 && y < vs.y2 - 6) {
+                if (!jumps.has(i)) jumps.set(i, []);
+                jumps.get(i).push(vs.x);
+              }
+            }
+          }
+        }
+      }
+      var el = buildEdgeSvgEl(ed, geom, jumps, opts);
+      if (el) opts.edgesLayer.appendChild(el);
+    });
+
+    nodeList.forEach(function (n) {
+      if (!visibleLayers.has(n.layerId || 'default')) return;
+      if (opts.cull && opts.isInViewport && !opts.isInViewport(n)) return;
+      var nel = buildNodeSvgEl(n, {
+        interactive: opts.interactive,
+        lockedLayers: lockedLayers
+      });
+      if (nel) opts.nodesLayer.appendChild(nel);
+    });
+  }
+
+  /* ---------- Overlay & Viewport Controls ---------- */
+  function handlePos(n, h) {
+    switch (h) {
+      case 'nw': return { x: n.x, y: n.y };
+      case 'n':  return { x: n.x + n.w / 2, y: n.y };
+      case 'ne': return { x: n.x + n.w, y: n.y };
+      case 'e':  return { x: n.x + n.w, y: n.y + n.h / 2 };
+      case 'se': return { x: n.x + n.w, y: n.y + n.h };
+      case 's':  return { x: n.x + n.w / 2, y: n.y + n.h };
+      case 'sw': return { x: n.x, y: n.y + n.h };
+      case 'w':  return { x: n.x, y: n.y + n.h / 2 };
+      default:   return { x: n.x, y: n.y };
+    }
+  }
+
+  function drawOverlay(dragState) {
+    var overlayLayer = $('overlayLayer');
+    if (!overlayLayer) return;
+    overlayLayer.textContent = '';
+    var st = Store.state;
+
+    if (st.currentGuides && st.currentGuides.length) {
+      st.currentGuides.forEach(function (g) {
+        if (g.type === 'v') {
+          overlayLayer.appendChild(svgEl('line', { class: 'guide-line', x1: g.pos, y1: g.from, x2: g.pos, y2: g.to }));
+        } else {
+          overlayLayer.appendChild(svgEl('line', { class: 'guide-line', x1: g.from, y1: g.pos, x2: g.to, y2: g.pos }));
+        }
+      });
+    }
+
+    if (st.selected.nodes.size === 1) {
+      var n = Store.getNode(Array.from(st.selected.nodes)[0]);
+      var layer = n && Store.getLayer(n.layerId || 'default');
+      if (n && !n.locked && !(layer && layer.locked)) {
+        ['top', 'right', 'bottom', 'left'].forEach(function (side) {
+          var p = Shapes.portPos(n, side);
+          overlayLayer.appendChild(svgEl('circle', {
+            cx: p.x, cy: p.y, r: 5.5,
+            class: 'port', 'data-node': n.id, 'data-side': side
+          }));
+        });
+        ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].forEach(function (h) {
+          var hp = handlePos(n, h);
+          overlayLayer.appendChild(svgEl('rect', {
+            x: hp.x - 4, y: hp.y - 4, width: 8, height: 8, rx: 1.5,
+            class: 'resize-handle', 'data-node': n.id, 'data-handle': h
+          }));
+        });
+      }
+    }
+
+    if (st.selected.edges.size === 1 && st.selected.nodes.size === 0) {
+      var ed = Store.getEdge(Array.from(st.selected.edges)[0]);
+      if (ed) {
+        var geom = computeEdgeGeom(ed);
+        if (geom && geom.built && geom.built.mid) {
+          var m = geom.built.mid;
+          var bh = svgEl('circle', {
+            cx: m.x, cy: m.y, r: 6.5,
+            class: 'bend-handle', 'data-edge': ed.id
+          });
+          overlayLayer.appendChild(bh);
+        }
+      }
+    }
+
+    if (dragState && dragState.type === 'link' && dragState.preview) {
+      overlayLayer.appendChild(svgEl('path', { d: dragState.preview, class: 'link-preview' }));
+    }
+    if (dragState && dragState.type === 'marquee' && dragState.box) {
+      overlayLayer.appendChild(svgEl('rect', {
+        x: dragState.box.x, y: dragState.box.y,
+        width: dragState.box.w, height: dragState.box.h,
+        class: 'marquee'
+      }));
+    }
+  }
+
+  function updateGrid() {
+    var wrap = $('canvasWrap');
+    var chk = $('chkGrid');
+    if (!wrap) return;
+    var show = chk ? chk.checked : true;
+    var k = Store.state.view.k;
+    if (show && k >= 0.3) {
+      wrap.classList.remove('no-grid');
+      var step = Store.GRID * k;
+      wrap.style.backgroundSize = step + 'px ' + step + 'px';
+      wrap.style.backgroundPosition = Store.state.view.x + 'px ' + Store.state.view.y + 'px';
+    } else {
+      wrap.classList.add('no-grid');
+    }
+  }
+
+  function updateMinimapViewportOnly() {
+    var mm = $('minimapSvg');
+    var wrap = $('canvasWrap');
+    if (!mm || !wrap) return;
+    var vp = mm.querySelector('.mm-vp');
+    if (!vp) return;
+    var r = wrap.getBoundingClientRect();
+    var k = Store.state.view.k;
+    vp.setAttribute('x', (-Store.state.view.x) / k);
+    vp.setAttribute('y', (-Store.state.view.y) / k);
+    vp.setAttribute('width', r.width / k);
+    vp.setAttribute('height', r.height / k);
+  }
+
+  function drawMinimap() {
+    var mm = $('minimapSvg');
+    var wrap = $('canvasWrap');
+    if (!mm || !wrap) return;
+    mm.textContent = '';
+    var r = wrap.getBoundingClientRect();
+    var k = Store.state.view.k;
+    var vx = -Store.state.view.x / k, vy = -Store.state.view.y / k;
+    var vw = r.width / k, vh = r.height / k;
+    var minX = vx, minY = vy, maxX = vx + vw, maxY = vy + vh;
+
+    Store.state.nodes.forEach(function (n) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    });
+    var pad = 120;
+    mm.setAttribute('viewBox', (minX - pad) + ' ' + (minY - pad) + ' ' + Math.max(100, maxX - minX + pad * 2) + ' ' + Math.max(100, maxY - minY + pad * 2));
+
+    var nodeMap = new Map(Store.state.nodes.map(function (n) { return [n.id, n]; }));
+    Store.state.edges.forEach(function (e) {
+      var a = nodeMap.get(e.from), b = nodeMap.get(e.to);
+      if (!a || !b) return;
+      mm.appendChild(svgEl('line', {
+        x1: a.x + a.w / 2, y1: a.y + a.h / 2,
+        x2: b.x + b.w / 2, y2: b.y + b.h / 2,
+        stroke: Store.state.darkMode ? '#475569' : '#cbd5e1', 'stroke-width': 4
+      }));
+    });
+    Store.state.nodes.forEach(function (n) {
+      mm.appendChild(svgEl('rect', {
+        x: n.x, y: n.y, width: n.w, height: n.h, rx: 4,
+        fill: n.fill === 'transparent' ? 'none' : n.fill,
+        stroke: n.stroke, 'stroke-width': 3
+      }));
+    });
+    mm.appendChild(svgEl('rect', { x: vx, y: vy, width: vw, height: vh, class: 'mm-vp' }));
+  }
+
+  function updateViewportTransform() {
+    var st = Store.state;
+    var viewport = $('viewport');
+    if (viewport) {
+      viewport.setAttribute('transform', 'translate(' + st.view.x + ' ' + st.view.y + ') scale(' + st.view.k + ')');
+    }
+    updateGrid();
+    updateMinimapViewportOnly();
+    var pct = Math.round(st.view.k * 100) + '%';
+    var z1 = $('zoomLabel'), z2 = $('zoomLabel2');
+    if (z1) z1.textContent = pct;
+    if (z2) z2.textContent = pct;
+  }
+
+  var _rafId = null;
+  var _rafSkip = true;
+  function renderRAF(skipInspector) {
+    if (!skipInspector) _rafSkip = false;
+    if (_rafId) cancelAnimationFrame(_rafId);
+    _rafId = requestAnimationFrame(function () {
+      _rafId = null;
+      var sk = _rafSkip;
+      _rafSkip = true;
+      render(sk);
+    });
+  }
+
+  function render(skipInspector, dragState) {
+    var viewport = $('viewport');
+    var wrap = $('canvasWrap');
+    var groupsLayer = $('groupsLayer');
+    var edgesLayer = $('edgesLayer');
+    var nodesLayer = $('nodesLayer');
+    var defs = $('defs');
+    if (!viewport || !wrap || !edgesLayer || !nodesLayer) return;
+
+    var t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    var st = Store.state;
+    viewport.setAttribute('transform', 'translate(' + st.view.x + ' ' + st.view.y + ') scale(' + st.view.k + ')');
+
+    var wrapRect = wrap.getBoundingClientRect();
+    var margin = 220;
+    var x1 = (-st.view.x) / st.view.k - margin;
+    var y1 = (-st.view.y) / st.view.k - margin;
+    var x2 = (wrapRect.width - st.view.x) / st.view.k + margin;
+    var y2 = (wrapRect.height - st.view.y) / st.view.k + margin;
+    var isInViewport = function (n) {
+      return !(n.x + n.w < x1 || n.x > x2 || n.y + n.h < y1 || n.y > y2);
+    };
+
+    var isMobile = typeof document !== 'undefined' && document.body.classList.contains('is-mobile');
+    var cullThreshold = isMobile ? 70 : 140;
+
+    renderSceneToLayers({
+      nodesLayer: nodesLayer,
+      edgesLayer: edgesLayer,
+      groupsLayer: groupsLayer || svgEl('g'),
+      defsEl: defs,
+      markerCache: null,
+      nodeList: st.nodes,
+      edgeList: st.edges,
+      groupList: st.groups,
+      layersList: st.layers,
+      isDark: st.darkMode,
+      interactive: true,
+      lineJumps: st.lineJumps,
+      cull: st.nodes.length > cullThreshold,
+      isInViewport: isInViewport
+    });
+
+    drawOverlay(dragState);
+    updateGrid();
+    if (skipInspector) updateMinimapViewportOnly();
+    else drawMinimap();
+    if (!skipInspector && Fwrt.UI && Fwrt.UI.updateInspector) Fwrt.UI.updateInspector();
+
+    var pct = Math.round(st.view.k * 100) + '%';
+    var z1 = $('zoomLabel'), z2 = $('zoomLabel2');
+    var sn = $('statNodes'), se = $('statEdges');
+    if (z1) z1.textContent = pct;
+    if (z2) z2.textContent = pct;
+    if (sn) sn.textContent = st.nodes.length;
+    if (se) se.textContent = st.edges.length;
+
+    var badge = $('perfBadge');
+    if (badge) {
+      if (st.showPerfBadge) {
+        var dt = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
+        badge.textContent = '⚡ ' + dt.toFixed(1) + 'ms · ' + st.nodes.length + ' hình · ' + st.edges.length + ' nối';
+        badge.classList.add('show');
+      } else {
+        badge.classList.remove('show');
+      }
+    }
+  }
+
+  /* ---------- Bounds, Zoom & CRUD ---------- */
+  function contentBounds(nodeList, edgeList, groupList, layersList) {
+    var st = Store.state;
+    var ns = nodeList || st.nodes;
+    var es = edgeList || st.edges;
+    var gs = groupList || st.groups;
+    var ls = layersList || st.layers;
+    var visible = new Set(ls.filter(function (l) { return l.visible !== false; }).map(function (l) { return l.id; }));
+    var visNodes = ns.filter(function (n) { return visible.has(n.layerId || 'default'); });
+    if (!visNodes.length) return { x: 0, y: 0, w: 600, h: 400 };
+
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var nodeMap = new Map();
+    visNodes.forEach(function (n) {
+      nodeMap.set(n.id, n);
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    });
+
+    (gs || []).forEach(function (g) {
+      var hasMem = (g.memberIds || []).some(function (id) { return nodeMap.has(id); });
+      if (hasMem) {
+        minX -= 16; minY -= 32; maxX += 16; maxY += 16;
+      }
+    });
+
+    var portData = Shapes.precomputePorts(es, nodeMap);
+    es.forEach(function (ed) {
+      var geom = resolveEdgeGeometry(ed, nodeMap, visNodes, es, portData, visible);
+      if (!geom || !geom.built) return;
+      if (geom.built.mid) {
+        minX = Math.min(minX, geom.built.mid.x - 40);
+        maxX = Math.max(maxX, geom.built.mid.x + 40);
+        minY = Math.min(minY, geom.built.mid.y - 24);
+        maxY = Math.max(maxY, geom.built.mid.y + 24);
+      }
+      if (geom.built.filt) {
+        geom.built.filt.forEach(function (p) {
+          minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+          minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+        });
+      }
+    });
+
+    return { x: minX, y: minY, w: Math.max(80, maxX - minX), h: Math.max(80, maxY - minY) };
+  }
+
+  function fitView() {
+    var wrap = $('canvasWrap');
+    if (!wrap) return;
+    var st = Store.state;
+    var pad = 64;
+    var b = contentBounds();
+    var cw = wrap.clientWidth || 800, ch = wrap.clientHeight || 600;
+    var k = clamp(Math.min((cw - pad * 2) / Math.max(1, b.w), (ch - pad * 2) / Math.max(1, b.h)), 0.12, 2.2);
+    st.view.k = k;
+    st.view.x = cw / 2 - (b.x + b.w / 2) * k;
+    st.view.y = ch / 2 - (b.y + b.h / 2) * k;
+    render(true);
+  }
+
+  function zoomToSelection() {
+    var wrap = $('canvasWrap');
+    var st = Store.state;
+    if (!wrap || !st.selected.nodes.size) { fitView(); return; }
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    st.selected.nodes.forEach(function (id) {
+      var n = Store.getNode(id);
+      if (!n) return;
+      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h);
+    });
+    if (!Number.isFinite(minX)) return;
+    var b = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    var cw = wrap.clientWidth, ch = wrap.clientHeight;
+    var k = clamp(Math.min((cw - 140) / Math.max(1, b.w), (ch - 140) / Math.max(1, b.h)), 0.12, 3.5);
+    st.view.k = k;
+    st.view.x = cw / 2 - (b.x + b.w / 2) * k;
+    st.view.y = ch / 2 - (b.y + b.h / 2) * k;
+    render(true);
+  }
+
+  function zoomBy(factor) {
+    var wrap = $('canvasWrap');
+    var st = Store.state;
+    if (!wrap) return;
+    var cw = wrap.clientWidth / 2, ch = wrap.clientHeight / 2;
+    var oldK = st.view.k;
+    var k = clamp(oldK * factor, 0.12, 4);
+    st.view.x = cw - (cw - st.view.x) * (k / oldK);
+    st.view.y = ch - (ch - st.view.y) * (k / oldK);
+    st.view.k = k;
+    updateViewportTransform();
+  }
+
+  function toWorld(e) {
+    var svg = $('svg');
+    var r = svg ? svg.getBoundingClientRect() : { left: 0, top: 0 };
+    var st = Store.state;
+    return {
+      x: (e.clientX - r.left - st.view.x) / st.view.k,
+      y: (e.clientY - r.top - st.view.y) / st.view.k
+    };
+  }
+
+  function centerWorld() {
+    var svg = $('svg');
+    var r = svg ? svg.getBoundingClientRect() : { width: 800, height: 600 };
+    var st = Store.state;
+    return {
+      x: (r.width / 2 - st.view.x) / st.view.k,
+      y: (r.height / 2 - st.view.y) / st.view.k
+    };
+  }
+
+  function centerFromMinimap(e) {
+    var mm = $('minimapSvg');
+    var wrap = $('canvasWrap');
+    if (!mm || !wrap) return;
+    var vb = mm.getAttribute('viewBox');
+    if (!vb) return;
+    var parts = vb.split(' ').map(Number);
+    var r = mm.getBoundingClientRect();
+    var wx = parts[0] + ((e.clientX - r.left) / Math.max(1, r.width)) * parts[2];
+    var wy = parts[1] + ((e.clientY - r.top) / Math.max(1, r.height)) * parts[3];
+    var st = Store.state;
+    st.view.x = wrap.clientWidth / 2 - wx * st.view.k;
+    st.view.y = wrap.clientHeight / 2 - wy * st.view.k;
+    updateViewportTransform();
+  }
+
+  function addNode(type, cx, cy, text) {
+    var st = Store.state;
+    var s = Shapes.SHAPES[type] || Shapes.SHAPES.rect;
+    var template = Store.getStyleTemplate();
+    var W = s.w, H = s.h;
+    var fill = s.fill, stroke = s.stroke;
+    var textColor = '#1e2433', fontSize = 14, strokeWidth = 2;
+    var bold = false, italic = false, autoFit = true;
+    var hAlign = 'center', vAlign = 'middle';
+    if (template) {
+      fill = template.fill; stroke = template.stroke; strokeWidth = template.strokeWidth || 2;
+      textColor = template.textColor || '#1e2433'; fontSize = template.fontSize || 14;
+      bold = !!template.bold; italic = !!template.italic; autoFit = template.autoFit !== false;
+      hAlign = template.hAlign || 'center'; vAlign = template.vAlign || 'middle';
+      if (template.srcType === type && template.w && template.h) { W = template.w; H = template.h; }
+    }
+    var n = {
+      id: Store.uid(), type: type,
+      x: Math.round(cx - W / 2), y: Math.round(cy - H / 2),
+      w: W, h: H,
+      text: text !== undefined ? text : '',
+      fill: fill, stroke: stroke, textColor: textColor, fontSize: fontSize,
+      strokeWidth: strokeWidth, bold: bold, italic: italic, autoFit: autoFit,
+      hAlign: hAlign, vAlign: vAlign, locked: false, sticky: false,
+      layerId: st.currentLayerId || 'default', tags: [], groupId: null
+    };
+    if (s.capStart) n.capStart = s.capStart;
+    if (s.capEnd) n.capEnd = s.capEnd;
+    if (type === 'tag') n.capLinked = s.capStart === s.capEnd;
+    if (st.snapToGrid) {
+      n.x = Math.round(n.x / Store.GRID) * Store.GRID;
+      n.y = Math.round(n.y / Store.GRID) * Store.GRID;
+    }
+    st.nodes.push(n);
+    return n;
+  }
+
+  function addEdge(from, to, fromSide, toSide) {
+    if (from === to) return null;
+    var st = Store.state;
+    var dup = st.edges.find(function (e) {
+      return e.from === from && e.to === to &&
+        (e.fromSide || 'auto') === (fromSide || 'auto') &&
+        (e.toSide || 'auto') === (toSide || 'auto');
+    });
+    if (dup) return dup;
+    var base = Object.assign({
+      lineStyle: 'solid', routing: 'orthogonal', cornerRadius: 12,
+      arrowStyle: 'solid', arrowStyleStart: 'solid', arrowEnd: true, arrowStart: false,
+      labelFontSize: 11.5, labelColor: '#475569', labelBold: false, labelItalic: false, labelBg: true
+    }, st.lastEdgeStyle || {});
+    var edge = Object.assign({
+      id: Store.uid(), from: from, to: to,
+      fromSide: fromSide || 'auto', toSide: toSide || 'auto',
+      label: '', color: '#7c869e', width: 2,
+      bendOffset: 0, labelT: 0.5, portSplitMode: 'auto'
+    }, base);
+    st.edges.push(edge);
+    return edge;
+  }
+
+  function deleteSelection() {
+    var st = Store.state;
+    if (!st.selected.nodes.size && !st.selected.edges.size) return;
+    var delNodes = new Set(st.selected.nodes);
+    st.edges = st.edges.filter(function (e) {
+      return !delNodes.has(e.from) && !delNodes.has(e.to) && !st.selected.edges.has(e.id);
+    });
+    st.nodes = st.nodes.filter(function (n) { return !delNodes.has(n.id); });
+    st.groups.forEach(function (g) {
+      g.memberIds = (g.memberIds || []).filter(function (id) { return !delNodes.has(id); });
+    });
+    st.groups = st.groups.filter(function (g) { return g.memberIds.length > 0; });
+    st.selected.nodes.clear();
+    st.selected.edges.clear();
+    render();
+    Store.pushHistory();
+  }
+
+  function duplicateSelection() {
+    var st = Store.state;
+    if (!st.selected.nodes.size) return;
+    var map = new Map();
+    var newIds = [];
+    Array.from(st.selected.nodes).forEach(function (id) {
+      var n = Store.getNode(id);
+      if (!n) return;
+      var c = JSON.parse(JSON.stringify(n));
+      c.id = Store.uid();
+      c.x += 26; c.y += 26;
+      c.groupId = null;
+      st.nodes.push(c);
+      map.set(id, c.id);
+      newIds.push(c.id);
+    });
+    st.edges.slice().forEach(function (e) {
+      if (map.has(e.from) && map.has(e.to)) {
+        var ce = JSON.parse(JSON.stringify(e));
+        ce.id = Store.uid();
+        ce.from = map.get(e.from);
+        ce.to = map.get(e.to);
+        st.edges.push(ce);
+      }
+    });
+    st.selected.nodes.clear();
+    st.selected.edges.clear();
+    newIds.forEach(function (id) { st.selected.nodes.add(id); });
+    render();
+    Store.pushHistory();
+  }
+
+  function groupSelection() {
+    var st = Store.state;
+    if (st.selected.nodes.size < 2) {
+      Store.toast('Chọn từ 2 hình trở lên để gộp nhóm', 'warning');
+      return;
+    }
+    var memberIds = Array.from(st.selected.nodes);
+    var gid = Store.uid();
+    st.groups.forEach(function (g) {
+      g.memberIds = g.memberIds.filter(function (id) { return !st.selected.nodes.has(id); });
+    });
+    st.groups = st.groups.filter(function (g) { return g.memberIds.length > 0; });
+    memberIds.forEach(function (id) {
+      var n = Store.getNode(id);
+      if (n) n.groupId = gid;
+    });
+    st.groups.push({
+      id: gid,
+      name: 'Nhóm ' + (st.groups.length + 1),
+      memberIds: memberIds,
+      color: '#6366f1'
+    });
+    render();
+    Store.pushHistory();
+    Store.toast('Đã gộp nhóm ' + memberIds.length + ' hình', 'success');
+  }
+
+  function ungroupSelection() {
+    var st = Store.state;
+    if (!st.selected.nodes.size) return;
+    var removed = 0;
+    st.groups = st.groups.filter(function (g) {
+      var hits = g.memberIds.some(function (id) { return st.selected.nodes.has(id); });
+      if (hits) {
+        g.memberIds.forEach(function (id) {
+          var n = Store.getNode(id);
+          if (n) n.groupId = null;
+        });
+        removed++;
+        return false;
+      }
+      return true;
+    });
+    if (removed) {
+      render();
+      Store.pushHistory();
+      Store.toast('Đã tách nhóm', 'info');
+    }
+  }
+
+  Store.state.hooks.render = render;
+
+  Fwrt.Canvas = {
+    buildOrthogonalPolyline: buildOrthogonalPolyline,
+    buildEdgePath: buildEdgePath,
+    avoidObstacles: avoidObstacles,
+    polylineMidpoint: polylineMidpoint,
+    polylinePoint: polylinePoint,
+    cubicBezierPoint: cubicBezierPoint,
+    resolveEdgeGeometry: resolveEdgeGeometry,
+    computeEdgeGeom: computeEdgeGeom,
+    renderSceneToLayers: renderSceneToLayers,
+    updateViewportTransform: updateViewportTransform,
+    render: render,
+    renderRAF: renderRAF,
+    drawOverlay: drawOverlay,
+    updateGrid: updateGrid,
+    drawMinimap: drawMinimap,
+    updateMinimapViewportOnly: updateMinimapViewportOnly,
+    centerFromMinimap: centerFromMinimap,
+    contentBounds: contentBounds,
+    fitView: fitView,
+    zoomToSelection: zoomToSelection,
+    zoomBy: zoomBy,
+    toWorld: toWorld,
+    centerWorld: centerWorld,
+    addNode: addNode,
+    addEdge: addEdge,
+    deleteSelection: deleteSelection,
+    duplicateSelection: duplicateSelection,
+    groupSelection: groupSelection,
+    ungroupSelection: ungroupSelection
+  };
+})(window);
